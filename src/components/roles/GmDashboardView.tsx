@@ -1,0 +1,665 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  Award,
+  BarChart3,
+  Boxes,
+  CheckCircle2,
+  ClipboardCheck,
+  Database,
+  Eye,
+  Lock,
+  Sparkles,
+  TrendingDown,
+} from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { useWorkspace } from "@/components/providers/WorkspaceProvider";
+import { exportAiDatasetCsv, exportAiDatasetJson } from "@/lib/misaColumns";
+import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
+import {
+  DEFECT_GROUP_MAP,
+  STATUS_LABELS,
+  type OrderStatus,
+  type ProductionOrder,
+} from "@/lib/types";
+
+type PeriodFilter = "WEEK" | "MONTH" | "QUARTER" | "ALL";
+
+const STATUS_COLORS: Record<OrderStatus, string> = {
+  PENDING_ACCOUNTANT: "#7c3aed",
+  PENDING_WAREHOUSE: "#d97706",
+  PENDING_CNC: "#0284c7",
+  COMPLETED: "#059669",
+  REJECTED: "#e11d48",
+};
+
+const DEFECT_PIE_COLORS = ["#e11d48", "#f59e0b", "#0284c7", "#64748b"];
+
+function getPeriodStart(period: PeriodFilter): Date | null {
+  if (period === "ALL") return null;
+  const now = new Date();
+  if (period === "WEEK") {
+    const day = now.getDay();
+    const diffToMon = day === 0 ? 6 : day - 1;
+    const start = new Date(now);
+    start.setDate(now.getDate() - diffToMon);
+    start.setHours(0, 0, 0, 0);
+    return start;
+  }
+  if (period === "MONTH") {
+    return new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+  }
+  const quarterMonth = Math.floor(now.getMonth() / 3) * 3;
+  return new Date(now.getFullYear(), quarterMonth, 1, 0, 0, 0, 0);
+}
+
+export function GmDashboardView() {
+  const { currentProfile, orders, inventory, profileMap } = useWorkspace();
+  const [period, setPeriod] = useState<PeriodFilter>("MONTH");
+  const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
+
+  const filteredOrders = useMemo(() => {
+    const start = getPeriodStart(period);
+    if (!start) return orders;
+    const startMs = start.getTime();
+    return orders.filter((o) => new Date(o.created_at).getTime() >= startMs);
+  }, [orders, period]);
+
+  const kpis = useMemo(() => {
+    const totalOrders = filteredOrders.length;
+    const completedOrders = filteredOrders.filter(
+      (o) => o.status === "COMPLETED"
+    );
+    const onTimeCount = completedOrders.filter((o) => {
+      if (!o.cnc_completed_at) return false;
+      return o.cnc_completed_at.slice(0, 10) <= o.due_date;
+    }).length;
+
+    const otdRate =
+      completedOrders.length > 0
+        ? Math.round((onTimeCount / completedOrders.length) * 100)
+        : 0;
+
+    const totalActualSheets = completedOrders.reduce(
+      (sum, o) => sum + (o.actual_sheets ?? o.planned_sheets),
+      0
+    );
+    const totalDefectSheets = completedOrders.reduce(
+      (sum, o) => sum + (o.defect_sheets ?? 0),
+      0
+    );
+    const defectRate =
+      totalActualSheets > 0
+        ? Number(((totalDefectSheets / totalActualSheets) * 100).toFixed(1))
+        : 0;
+
+    const lowStockItems = inventory.filter(
+      (i) => i.stock_sheets <= i.min_stock_sheets
+    );
+
+    return {
+      totalOrders,
+      completedCount: completedOrders.length,
+      otdRate,
+      totalActualSheets,
+      totalDefectSheets,
+      defectRate,
+      lowStockItems,
+    };
+  }, [filteredOrders, inventory]);
+
+  // BarChart: Sản lượng theo mã tấm PET
+  const petProductionData = useMemo(() => {
+    const map: Record<
+      string,
+      { pet: string; dat: number; loi: number }
+    > = {};
+
+    for (const o of filteredOrders) {
+      if (o.status === "REJECTED") continue;
+      const key = `${o.pet_code} (${o.thickness_mm}mm)`;
+      if (!map[key]) {
+        map[key] = { pet: key, dat: 0, loi: 0 };
+      }
+      if (o.status === "COMPLETED") {
+        const actual = o.actual_sheets ?? o.planned_sheets;
+        const defect = o.defect_sheets ?? 0;
+        map[key].dat += Math.max(actual - defect, 0);
+        map[key].loi += defect;
+      } else if (o.status === "PENDING_WAREHOUSE" || o.status === "PENDING_CNC") {
+        map[key].dat += o.planned_sheets;
+      }
+    }
+
+    return Object.values(map).sort((a, b) => b.dat + b.loi - (a.dat + a.loi));
+  }, [filteredOrders]);
+
+  // PieChart 1: Trạng thái lệnh
+  const statusChartData = useMemo(() => {
+    const counts: Record<OrderStatus, number> = {
+      PENDING_ACCOUNTANT: 0,
+      PENDING_WAREHOUSE: 0,
+      PENDING_CNC: 0,
+      COMPLETED: 0,
+      REJECTED: 0,
+    };
+    for (const o of filteredOrders) {
+      counts[o.status] += 1;
+    }
+    return (Object.keys(counts) as OrderStatus[])
+      .filter((k) => counts[k] > 0)
+      .map((k) => ({
+        name: STATUS_LABELS[k],
+        value: counts[k],
+        color: STATUS_COLORS[k],
+      }));
+  }, [filteredOrders]);
+
+  // PieChart 2: Phân tích nhóm nguyên nhân lỗi (Cá nhân vs Hệ thống vs Vật tư)
+  const defectGroupData = useMemo(() => {
+    const groupCounts: Record<string, number> = {};
+    for (const o of filteredOrders) {
+      if (o.defect_sheets > 0 && o.defect_category && o.defect_category !== "NONE") {
+        const label = DEFECT_GROUP_MAP[o.defect_category] || "Khác";
+        groupCounts[label] = (groupCounts[label] || 0) + o.defect_sheets;
+      }
+    }
+    return Object.entries(groupCounts).map(([name, value]) => ({
+      name,
+      value,
+    }));
+  }, [filteredOrders]);
+
+  // Bảng hiệu suất theo nhân sự CNC (căn cứ đánh giá thưởng/lương)
+  const operatorStats = useMemo(() => {
+    const map: Record<
+      string,
+      {
+        id: string;
+        name: string;
+        orders: number;
+        totalSheets: number;
+        defectSheets: number;
+        totalMinutes: number;
+        timedOrders: number;
+      }
+    > = {};
+
+    for (const o of filteredOrders) {
+      if (o.status !== "COMPLETED" || !o.cnc_operator_id) continue;
+      const opId = o.cnc_operator_id;
+      if (!map[opId]) {
+        map[opId] = {
+          id: opId,
+          name: profileMap[opId]?.full_name || "Nhân sự CNC",
+          orders: 0,
+          totalSheets: 0,
+          defectSheets: 0,
+          totalMinutes: 0,
+          timedOrders: 0,
+        };
+      }
+      map[opId].orders += 1;
+      map[opId].totalSheets += o.actual_sheets ?? o.planned_sheets;
+      map[opId].defectSheets += o.defect_sheets ?? 0;
+
+      if (o.cnc_received_at && o.cnc_completed_at) {
+        const mins = Math.max(
+          0,
+          Math.round(
+            (new Date(o.cnc_completed_at).getTime() -
+              new Date(o.cnc_received_at).getTime()) /
+              60000
+          )
+        );
+        map[opId].totalMinutes += mins;
+        map[opId].timedOrders += 1;
+      }
+    }
+
+    return Object.values(map).sort((a, b) => b.totalSheets - a.totalSheets);
+  }, [filteredOrders, profileMap]);
+
+  return (
+    <div className="space-y-6">
+      {currentProfile.role === "GM" && (
+        <div className="flex items-center gap-2.5 rounded-2xl bg-slate-900 text-white px-4 py-3 text-xs sm:text-sm font-semibold">
+          <Lock className="h-4 w-4 text-amber-400 shrink-0" />
+          Chế độ Ban Giám Đốc (Chỉ xem — Read-only): Toàn bộ số liệu được tổng hợp tự động theo thời gian thực từ xưởng.
+        </div>
+      )}
+
+      {/* Header + Period Filter */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 flex items-center gap-2">
+            <BarChart3 className="h-6 w-6 text-blue-600" />
+            Dashboard Điều Hành & Hiệu Suất Xưởng PET
+          </h1>
+          <p className="text-sm text-slate-600 mt-0.5">
+            Theo dõi năng suất, tỷ lệ giao đúng hạn (OTD), kiểm soát lỗi/hao hụt và cảnh báo tồn kho.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1">
+            {(
+              [
+                ["WEEK", "Tuần này"],
+                ["MONTH", "Tháng này"],
+                ["QUARTER", "Quý này"],
+                ["ALL", "Tất cả"],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setPeriod(val)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                  period === val
+                    ? "bg-slate-900 text-white"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => exportAiDatasetJson(filteredOrders, profileMap)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+          >
+            <Database className="h-3.5 w-3.5 text-blue-600" />
+            Xuất AI JSON
+          </button>
+          <button
+            type="button"
+            onClick={() => exportAiDatasetCsv(filteredOrders, profileMap)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+          >
+            <Database className="h-3.5 w-3.5 text-emerald-600" />
+            Xuất AI CSV
+          </button>
+
+          <Link
+            href="/ai-assistant"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            ✨ Trợ lý AI Phân tích & Báo cáo
+          </Link>
+        </div>
+      </div>
+
+      {/* 5 KPI Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase">
+            <span>Tổng lệnh SX</span>
+            <ClipboardCheck className="h-4 w-4 text-blue-600" />
+          </div>
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">
+            {kpis.totalOrders}
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            Đã xong: <strong>{kpis.completedCount}</strong> lệnh
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase">
+            <span>Đúng hạn (OTD)</span>
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          </div>
+          <div className="text-2xl sm:text-3xl font-extrabold text-emerald-700 mt-2">
+            {kpis.otdRate}%
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            Tính trên lệnh đã hoàn thành
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase">
+            <span>Tấm PET thực cắt</span>
+            <Boxes className="h-4 w-4 text-sky-600" />
+          </div>
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">
+            {kpis.totalActualSheets}
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            Đạt chuẩn: <strong>{Math.max(kpis.totalActualSheets - kpis.totalDefectSheets, 0)}</strong> tấm
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase">
+            <span>Tỷ lệ lỗi / hao hụt</span>
+            <TrendingDown className="h-4 w-4 text-rose-600" />
+          </div>
+          <div
+            className={`text-2xl sm:text-3xl font-extrabold mt-2 ${
+              kpis.defectRate > 3 ? "text-rose-600" : "text-slate-900"
+            }`}
+          >
+            {kpis.defectRate}%
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            Tổng lỗi: <strong>{kpis.totalDefectSheets}</strong> tấm
+          </div>
+        </div>
+
+        <div
+          className={`col-span-2 lg:col-span-1 rounded-2xl border p-4 shadow-sm ${
+            kpis.lowStockItems.length > 0
+              ? "border-rose-300 bg-rose-50"
+              : "border-slate-200 bg-white"
+          }`}
+        >
+          <div className="flex items-center justify-between text-xs font-bold text-slate-600 uppercase">
+            <span>Cảnh báo tồn thấp</span>
+            <AlertTriangle
+              className={`h-4 w-4 ${
+                kpis.lowStockItems.length > 0
+                  ? "text-rose-600"
+                  : "text-emerald-600"
+              }`}
+            />
+          </div>
+          <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">
+            {kpis.lowStockItems.length} mã
+          </div>
+          <div className="text-xs text-slate-600 mt-1">
+            {kpis.lowStockItems.length > 0
+              ? "Cần nhập thêm vật tư PET"
+              : "Tồn kho đang ở mức an toàn"}
+          </div>
+        </div>
+      </div>
+
+      {/* Charts Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        {/* BarChart */}
+        <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider mb-4">
+            Sản lượng tấm PET theo mã màu (Tấm đạt vs Tấm lỗi)
+          </h2>
+          {petProductionData.length === 0 ? (
+            <div className="h-64 flex items-center justify-center text-sm text-slate-400">
+              Chưa có dữ liệu sản lượng trong khoảng thời gian này.
+            </div>
+          ) : (
+            <div className="h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={petProductionData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="pet" tick={{ fontSize: 12 }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
+                  <Tooltip />
+                  <Legend />
+                  <Bar
+                    dataKey="dat"
+                    name="Tấm đạt / đang SX"
+                    stackId="a"
+                    fill="#2563eb"
+                    radius={[0, 0, 0, 0]}
+                  />
+                  <Bar
+                    dataKey="loi"
+                    name="Tấm lỗi / hao hụt"
+                    stackId="a"
+                    fill="#e11d48"
+                    radius={[4, 4, 0, 0]}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+
+        {/* Status PieChart */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider mb-4">
+            Tỷ lệ trạng thái lệnh SX
+          </h2>
+          {statusChartData.length === 0 ? (
+            <div className="h-64 flex items-center justify-center text-sm text-slate-400">
+              Chưa có lệnh sản xuất.
+            </div>
+          ) : (
+            <div className="h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={statusChartData}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="45%"
+                    innerRadius={48}
+                    outerRadius={80}
+                    paddingAngle={3}
+                  >
+                    {statusChartData.map((entry, idx) => (
+                      <Cell key={idx} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip />
+                  <Legend wrapperStyle={{ fontSize: "12px" }} />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Defect Attribution + CNC Operator KPI Table */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h2 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider mb-4">
+            Phân tích nguyên nhân lỗi (tấm)
+          </h2>
+          {defectGroupData.length === 0 ? (
+            <div className="h-56 flex flex-col items-center justify-center text-center text-sm text-emerald-700 bg-emerald-50/50 rounded-xl">
+              <CheckCircle2 className="h-8 w-8 mb-1.5" />
+              Không phát sinh tấm lỗi nào trong kỳ!
+            </div>
+          ) : (
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={defectGroupData}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="45%"
+                    outerRadius={75}
+                  >
+                    {defectGroupData.map((_, idx) => (
+                      <Cell
+                        key={idx}
+                        fill={DEFECT_PIE_COLORS[idx % DEFECT_PIE_COLORS.length]}
+                      />
+                    ))}
+                  </Pie>
+                  <Tooltip />
+                  <Legend wrapperStyle={{ fontSize: "12px" }} />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+
+        {/* CNC Operator Performance */}
+        <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+              <Award className="h-4 w-4 text-amber-500" />
+              Bảng năng suất Vận hành CNC (Căn cứ khen thưởng / tăng lương)
+            </h2>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-slate-500">
+                <tr>
+                  <th className="px-3 py-2.5">Nhân sự vận hành</th>
+                  <th className="px-3 py-2.5 text-right">Số lệnh</th>
+                  <th className="px-3 py-2.5 text-right">Tổng tấm cắt</th>
+                  <th className="px-3 py-2.5 text-right">Tấm lỗi</th>
+                  <th className="px-3 py-2.5 text-right">Tỷ lệ lỗi</th>
+                  <th className="px-3 py-2.5 text-right">TG cắt TB</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {operatorStats.map((op) => {
+                  const errPct =
+                    op.totalSheets > 0
+                      ? ((op.defectSheets / op.totalSheets) * 100).toFixed(1)
+                      : "0.0";
+                  const avgMins =
+                    op.timedOrders > 0
+                      ? Math.round(op.totalMinutes / op.timedOrders)
+                      : 0;
+                  return (
+                    <tr key={op.id}>
+                      <td className="px-3 py-2.5 font-bold text-slate-900">
+                        {op.name}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-semibold">
+                        {op.orders}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-extrabold text-blue-700">
+                        {op.totalSheets}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-bold text-rose-600">
+                        {op.defectSheets}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-semibold">
+                        {errPct}%
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-slate-600">
+                        {avgMins > 0 ? `${avgMins} phút` : "—"}
+                      </td>
+                    </tr>
+                  );
+                })}
+                {operatorStats.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="px-3 py-6 text-center text-sm text-slate-500"
+                    >
+                      Chưa có lệnh hoàn thành CNC trong kỳ để tổng hợp.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Low Stock Alert + Recent Completed */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+          <h2 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider">
+            Cảnh báo tồn kho PET mức thấp
+          </h2>
+          {kpis.lowStockItems.length === 0 ? (
+            <p className="text-sm text-emerald-700 font-medium">
+              Tất cả mã tấm PET hiện đều cao hơn mức tối thiểu.
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {kpis.lowStockItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="py-2.5 flex items-center justify-between text-sm"
+                >
+                  <div>
+                    <span className="font-bold text-slate-900">
+                      {item.pet_code} ({item.thickness_mm}mm)
+                    </span>
+                    {item.color_name && (
+                      <span className="text-slate-500 ml-1.5">
+                        — {item.color_name}
+                      </span>
+                    )}
+                  </div>
+                  <span className="rounded-full bg-rose-100 text-rose-800 px-2.5 py-0.5 text-xs font-extrabold">
+                    Còn {item.stock_sheets} / Tối thiểu {item.min_stock_sheets}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+          <h2 className="text-sm font-extrabold text-slate-900 uppercase tracking-wider">
+            Lệnh vừa hoàn thành (Xem Audit Trail)
+          </h2>
+          <div className="divide-y divide-slate-100">
+            {filteredOrders
+              .filter((o) => o.status === "COMPLETED")
+              .slice(0, 5)
+              .map((o) => (
+                <div
+                  key={o.id}
+                  className="py-2.5 flex items-center justify-between gap-2 text-sm"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 truncate">
+                      {o.order_code} — {o.project_name}
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {o.pet_code} • Thực cắt: {o.actual_sheets} tấm • Lỗi:{" "}
+                      {o.defect_sheets}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAuditOrder(o)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 shrink-0"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Dấu vết
+                  </button>
+                </div>
+              ))}
+            {filteredOrders.filter((o) => o.status === "COMPLETED").length ===
+              0 && (
+              <p className="text-sm text-slate-500">
+                Chưa có lệnh hoàn thành trong kỳ.
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <AuditTrailModal
+        order={auditOrder}
+        onClose={() => setAuditOrder(null)}
+      />
+    </div>
+  );
+}

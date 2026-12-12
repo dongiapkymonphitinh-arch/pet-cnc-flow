@@ -1,0 +1,12 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/sla-watchdog",
+      "schedule": "0 2 * * *"
+    },
+    {
+      "path": "/api/cron/sla-watchdog?mode=weekly-report",
+      "schedule": "0 10 * * 5"
+    }
+  ]
+}

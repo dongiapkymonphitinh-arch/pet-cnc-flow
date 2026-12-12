@@ -1,0 +1,530 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowDownUp,
+  Boxes,
+  CheckCircle2,
+  History,
+  Plus,
+  X,
+} from "lucide-react";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useWorkspace } from "@/components/providers/WorkspaceProvider";
+import { useToast } from "@/components/providers/ToastProvider";
+import { computeInventoryForecast } from "@/lib/ai/factoryAnalytics";
+import {
+  TX_TYPE_LABELS,
+  formatDateTimeVN,
+  type WarehouseInventory,
+} from "@/lib/types";
+
+export default function InventoryPage() {
+  const supabase = useMemo(() => createSupabaseBrowserClient(), []);
+  const { currentProfile, inventory, orders, transactions, refreshAll } = useWorkspace();
+  const { showToast } = useToast();
+
+  const canModify =
+    currentProfile.role === "MANAGER" || currentProfile.role === "ACCOUNTANT";
+
+  const [activeTab, setActiveTab] = useState<"STOCK" | "LEDGER">("STOCK");
+  const [modalOpen, setModalOpen] = useState(false);
+  const [mode, setMode] = useState<"IMPORT" | "MANUAL_ADJUST">("IMPORT");
+  const [petCode, setPetCode] = useState("");
+  const [colorName, setColorName] = useState("");
+  const [thicknessMm, setThicknessMm] = useState(12);
+  const [qtyChange, setQtyChange] = useState(10);
+  const [adjustDirection, setAdjustDirection] = useState<"ADD" | "SUBTRACT">("ADD");
+  const [minStock, setMinStock] = useState(10);
+  const [note, setNote] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const lowStockCount = useMemo(
+    () => inventory.filter((i) => i.stock_sheets <= i.min_stock_sheets).length,
+    [inventory]
+  );
+
+  const forecastMap = useMemo(() => {
+    const items = computeInventoryForecast(orders, inventory);
+    const map: Record<string, (typeof items)[number]> = {};
+    for (const f of items) {
+      map[f.item.id] = f;
+    }
+    return map;
+  }, [orders, inventory]);
+
+  const openImportNew = () => {
+    setMode("IMPORT");
+    setPetCode("");
+    setColorName("");
+    setThicknessMm(12);
+    setQtyChange(20);
+    setAdjustDirection("ADD");
+    setMinStock(10);
+    setNote("Nhập kho vật tư tấm PET mới");
+    setModalOpen(true);
+  };
+
+  const openAdjustItem = (
+    item: WarehouseInventory,
+    nextMode: "IMPORT" | "MANUAL_ADJUST"
+  ) => {
+    setMode(nextMode);
+    setPetCode(item.pet_code);
+    setColorName(item.color_name);
+    setThicknessMm(item.thickness_mm);
+    setQtyChange(nextMode === "IMPORT" ? 20 : 1);
+    setAdjustDirection("ADD");
+    setMinStock(item.min_stock_sheets);
+    setNote(
+      nextMode === "IMPORT"
+        ? `Nhập thêm tấm ${item.pet_code}`
+        : `Điều chỉnh kiểm kê ${item.pet_code}`
+    );
+    setModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const normalizedPet = petCode.trim().toUpperCase();
+    if (!normalizedPet) {
+      showToast({ type: "warning", title: "Vui lòng nhập Mã tấm PET" });
+      return;
+    }
+    if (qtyChange <= 0) {
+      showToast({ type: "warning", title: "Số lượng tấm phải lớn hơn 0" });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      // Quy ước RPC adjust_pet_stock:
+      // p_delta_sheets < 0 => CỘNG kho | p_delta_sheets > 0 => TRỪ kho
+      const signedDelta =
+        mode === "IMPORT" || adjustDirection === "ADD" ? -qtyChange : qtyChange;
+
+      const { error: rpcErr } = await supabase.rpc("adjust_pet_stock", {
+        p_pet_code: normalizedPet,
+        p_thickness_mm: Number(thicknessMm),
+        p_delta_sheets: signedDelta,
+        p_tx_type: mode,
+        p_note: note.trim() || null,
+        p_order_id: null,
+        p_order_code: null,
+        p_color_name: colorName.trim() || null,
+      });
+
+      if (rpcErr) throw rpcErr;
+
+      // Cập nhật ngưỡng cảnh báo tồn tối thiểu nếu cần
+      await supabase
+        .from("warehouse_inventory")
+        .update({
+          min_stock_sheets: Math.max(0, Number(minStock)),
+          ...(colorName.trim() ? { color_name: colorName.trim() } : {}),
+        })
+        .eq("pet_code", normalizedPet)
+        .eq("thickness_mm", Number(thicknessMm));
+
+      await refreshAll();
+
+      showToast({
+        type: "success",
+        title: `Đã cập nhật tồn kho ${normalizedPet}`,
+        description:
+          signedDelta < 0
+            ? `Đã cộng +${qtyChange} tấm vào kho.`
+            : `Đã trừ -${qtyChange} tấm khỏi kho.`,
+      });
+      setModalOpen(false);
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Cập nhật tồn kho thất bại",
+        description: err instanceof Error ? err.message : "Vui lòng thử lại.",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 flex items-center gap-2">
+            <Boxes className="h-6 w-6 text-amber-600" />
+            Quản lý Tồn Kho Tấm PET
+          </h1>
+          <p className="text-sm text-slate-600 mt-0.5">
+            Tồn kho tự động trừ khi Kế toán duyệt lệnh & tự cân đối khi Thợ CNC hoàn thành cắt.
+          </p>
+        </div>
+
+        {canModify && (
+          <button
+            type="button"
+            onClick={openImportNew}
+            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-700"
+          >
+            <Plus className="h-4 w-4" />
+            + Nhập kho / Thêm mã PET
+          </button>
+        )}
+      </div>
+
+      {/* Tabs */}
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab("STOCK")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors ${
+            activeTab === "STOCK"
+              ? "bg-slate-900 text-white"
+              : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          <Boxes className="h-4 w-4" />
+          Tồn kho hiện tại ({inventory.length})
+          {lowStockCount > 0 && (
+            <span className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] text-white">
+              {lowStockCount} thấp
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("LEDGER")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors ${
+            activeTab === "LEDGER"
+              ? "bg-slate-900 text-white"
+              : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          <History className="h-4 w-4" />
+          Sổ cái biến động kho ({transactions.length})
+        </button>
+      </div>
+
+      {activeTab === "STOCK" ? (
+        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <table className="min-w-full divide-y divide-slate-200 text-sm">
+            <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Mã tấm PET</th>
+                <th className="px-4 py-3">Tên màu / Mô tả</th>
+                <th className="px-4 py-3">Độ dày</th>
+                <th className="px-4 py-3 text-right">Tồn hiện tại</th>
+                <th className="px-4 py-3 text-right">Mức tối thiểu</th>
+                <th className="px-4 py-3 text-right">Còn đủ cắt</th>
+                <th className="px-4 py-3 text-right">Gợi ý nhập AI</th>
+                <th className="px-4 py-3">Trạng thái</th>
+                {canModify && <th className="px-4 py-3 text-right">Thao tác</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {inventory.map((item) => {
+                const isLow = item.stock_sheets <= item.min_stock_sheets;
+                const fc = forecastMap[item.id];
+                return (
+                  <tr
+                    key={item.id}
+                    className={isLow ? "bg-rose-50/50" : "hover:bg-slate-50"}
+                  >
+                    <td className="px-4 py-3 font-extrabold text-slate-900">
+                      {item.pet_code}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700">
+                      {item.color_name || "—"}
+                    </td>
+                    <td className="px-4 py-3 font-semibold text-slate-800">
+                      {item.thickness_mm} mm
+                    </td>
+                    <td className="px-4 py-3 text-right text-base font-extrabold text-slate-900">
+                      {item.stock_sheets} tấm
+                    </td>
+                    <td className="px-4 py-3 text-right text-slate-600">
+                      {item.min_stock_sheets} tấm
+                    </td>
+                    <td className="px-4 py-3 text-right font-bold text-slate-800">
+                      {fc?.daysOfStock !== null && fc?.daysOfStock !== undefined
+                        ? `~${fc.daysOfStock} ngày`
+                        : "—"}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {fc && fc.recommendedOrderSheets > 0 ? (
+                        <span className="inline-block rounded-full bg-rose-600 text-white px-2 py-0.5 text-xs font-extrabold">
+                          +{fc.recommendedOrderSheets} tấm
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-400">Chưa cần</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      {isLow ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 text-rose-800 border border-rose-200 px-2.5 py-0.5 text-xs font-bold">
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          Cần nhập thêm
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 text-xs font-bold">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Đủ hàng
+                        </span>
+                      )}
+                    </td>
+                    {canModify && (
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openAdjustItem(item, "IMPORT")}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            Nhập kho
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openAdjustItem(item, "MANUAL_ADJUST")}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                          >
+                            <ArrowDownUp className="h-3.5 w-3.5" />
+                            Điều chỉnh
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+              {inventory.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={canModify ? 9 : 8}
+                    className="px-4 py-8 text-center text-slate-500"
+                  >
+                    Chưa có mã tấm PET nào trong kho.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <table className="min-w-full divide-y divide-slate-200 text-sm">
+            <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Thời gian</th>
+                <th className="px-4 py-3">Loại giao dịch</th>
+                <th className="px-4 py-3">Mã PET</th>
+                <th className="px-4 py-3 text-right">Biến động</th>
+                <th className="px-4 py-3 text-right">Tồn sau GD</th>
+                <th className="px-4 py-3">Mã lệnh</th>
+                <th className="px-4 py-3">Người thực hiện</th>
+                <th className="px-4 py-3">Ghi chú</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {transactions.map((tx) => (
+                <tr key={tx.id} className="hover:bg-slate-50">
+                  <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
+                    {formatDateTimeVN(tx.created_at)}
+                  </td>
+                  <td className="px-4 py-3 font-semibold text-slate-800 whitespace-nowrap">
+                    {TX_TYPE_LABELS[tx.tx_type]}
+                  </td>
+                  <td className="px-4 py-3 font-bold text-slate-900 whitespace-nowrap">
+                    {tx.pet_code} ({tx.thickness_mm}mm)
+                  </td>
+                  <td
+                    className={`px-4 py-3 text-right font-extrabold whitespace-nowrap ${
+                      tx.delta_sheets > 0 ? "text-emerald-600" : "text-rose-600"
+                    }`}
+                  >
+                    {tx.delta_sheets > 0
+                      ? `+${tx.delta_sheets}`
+                      : tx.delta_sheets}{" "}
+                    tấm
+                  </td>
+                  <td className="px-4 py-3 text-right font-bold text-slate-900 whitespace-nowrap">
+                    {tx.balance_after} tấm
+                  </td>
+                  <td className="px-4 py-3 font-semibold text-blue-700 whitespace-nowrap">
+                    {tx.order_code || "—"}
+                  </td>
+                  <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
+                    {tx.actor_name || "—"}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-600 max-w-xs truncate">
+                    {tx.note || "—"}
+                  </td>
+                </tr>
+              ))}
+              {transactions.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
+                    Chưa có giao dịch kho nào được ghi nhận.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Modal Import / Adjust */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 bg-slate-50 border-b border-slate-200">
+              <h3 className="text-base font-extrabold text-slate-900">
+                {mode === "IMPORT"
+                  ? "Nhập kho tấm PET"
+                  : "Điều chỉnh tồn kho kiểm kê"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                    Mã tấm PET (*)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={petCode}
+                    onChange={(e) => setPetCode(e.target.value.toUpperCase())}
+                    placeholder="VD: PET-06"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                    Độ dày (mm) (*)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={thicknessMm}
+                    onChange={(e) => setThicknessMm(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                  Tên màu / Mô tả
+                </label>
+                <input
+                  type="text"
+                  value={colorName}
+                  onChange={(e) => setColorName(e.target.value)}
+                  placeholder="VD: Xám khói (Smoke Grey)"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              {mode === "MANUAL_ADJUST" && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAdjustDirection("ADD")}
+                    className={`rounded-xl border py-2 text-xs font-bold ${
+                      adjustDirection === "ADD"
+                        ? "border-emerald-600 bg-emerald-50 text-emerald-800"
+                        : "border-slate-200 text-slate-600"
+                    }`}
+                  >
+                    + Cộng thêm vào kho
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdjustDirection("SUBTRACT")}
+                    className={`rounded-xl border py-2 text-xs font-bold ${
+                      adjustDirection === "SUBTRACT"
+                        ? "border-rose-600 bg-rose-50 text-rose-800"
+                        : "border-slate-200 text-slate-600"
+                    }`}
+                  >
+                    - Trừ bớt khỏi kho
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                    Số tấm {mode === "IMPORT" ? "nhập" : "điều chỉnh"} (*)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    required
+                    value={qtyChange}
+                    onChange={(e) => setQtyChange(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-extrabold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                    Mức cảnh báo tối thiểu
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={minStock}
+                    onChange={(e) => setMinStock(Number(e.target.value))}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">
+                  Lý do / Số phiếu nhập
+                </label>
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="rounded-xl bg-blue-600 px-5 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+                >
+                  {submitting ? "Đang lưu..." : "Lưu thay đổi kho"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

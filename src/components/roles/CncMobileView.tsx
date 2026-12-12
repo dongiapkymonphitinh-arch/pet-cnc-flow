@@ -1,0 +1,631 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  ExternalLink,
+  Eye,
+  Minus,
+  Play,
+  Plus,
+  X,
+} from "lucide-react";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { useWorkspace } from "@/components/providers/WorkspaceProvider";
+import { useToast } from "@/components/providers/ToastProvider";
+import { notifyTelegram } from "@/lib/telegram";
+import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
+import { OverdueBadge } from "@/components/orders/OrderStatusBadge";
+import {
+  DEFECT_CATEGORY_LABELS,
+  formatDateTimeVN,
+  formatDateVN,
+  type DefectCategory,
+  type ProductionOrder,
+} from "@/lib/types";
+
+const DEFECT_OPTIONS: DefectCategory[] = [
+  "PERSONAL_CNC",
+  "PERSONAL_TECH",
+  "PERSONAL_WAREHOUSE",
+  "SYSTEM_MACHINE",
+  "MATERIAL_DEFECT",
+  "OTHER",
+];
+
+export function CncMobileView() {
+  const supabase = useMemo(() => createSupabaseBrowserClient(), []);
+  const {
+    currentProfile,
+    profileMap,
+    orders,
+    inventory,
+    upsertOrderLocal,
+    refreshAll,
+  } = useWorkspace();
+  const { showToast } = useToast();
+
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [completingOrder, setCompletingOrder] =
+    useState<ProductionOrder | null>(null);
+  const [actualSheets, setActualSheets] = useState<number>(0);
+  const [defectSheets, setDefectSheets] = useState<number>(0);
+  const [defectCategory, setDefectCategory] =
+    useState<DefectCategory>("PERSONAL_CNC");
+  const [defectNote, setDefectNote] = useState("");
+  const [showHistory, setShowHistory] = useState(false);
+  const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
+
+  const pendingCnc = useMemo(
+    () => orders.filter((o) => o.status === "PENDING_CNC"),
+    [orders]
+  );
+
+  const recentCompleted = useMemo(
+    () => orders.filter((o) => o.status === "COMPLETED").slice(0, 10),
+    [orders]
+  );
+
+  const getColorName = (petCode: string, thickness: number): string => {
+    const item = inventory.find(
+      (i) => i.pet_code === petCode && i.thickness_mm === thickness
+    );
+    return item?.color_name || "";
+  };
+
+  const handleConfirmReceive = async (order: ProductionOrder) => {
+    setBusyId(order.id);
+    try {
+      const { data, error } = await supabase.rpc("confirm_cnc_receive", {
+        p_order_id: order.id,
+        p_note: null,
+      });
+
+      if (error) throw error;
+      if (data) upsertOrderLocal(data as ProductionOrder);
+
+      void notifyTelegram({
+        event: "CNC_RECEIVED",
+        orderCode: order.order_code,
+        projectName: order.project_name,
+        petCode: order.pet_code,
+        thicknessMm: order.thickness_mm,
+        plannedSheets: order.planned_sheets,
+        actorName: currentProfile.full_name,
+      });
+
+      showToast({
+        type: "success",
+        title: `Đã xác nhận nhận vật tư ${order.order_code}`,
+        description: "Hệ thống đã ghi nhận tên bạn & thời điểm bắt đầu cắt CNC.",
+      });
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Không thể xác nhận nhận hàng",
+        description: err instanceof Error ? err.message : "Vui lòng thử lại.",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openCompleteModal = (order: ProductionOrder) => {
+    setCompletingOrder(order);
+    setActualSheets(order.planned_sheets);
+    setDefectSheets(0);
+    setDefectCategory("PERSONAL_CNC");
+    setDefectNote("");
+  };
+
+  const handleCompleteSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!completingOrder) return;
+
+    if (actualSheets < 0) {
+      showToast({
+        type: "warning",
+        title: "Số tấm thực tế không hợp lệ",
+      });
+      return;
+    }
+
+    if (defectSheets < 0 || defectSheets > actualSheets) {
+      showToast({
+        type: "warning",
+        title: "Số tấm lỗi không hợp lệ",
+        description: "Số tấm lỗi không được lớn hơn tổng số tấm thực tế đã dùng.",
+      });
+      return;
+    }
+
+    if (defectSheets > 0 && !defectNote.trim()) {
+      showToast({
+        type: "warning",
+        title: "Vui lòng mô tả ngắn nguyên nhân lỗi",
+        description: "Dữ liệu này giúp phân biệt lỗi cá nhân / máy móc / vật tư.",
+      });
+      return;
+    }
+
+    setBusyId(completingOrder.id);
+    try {
+      const finalCategory: DefectCategory =
+        defectSheets === 0 ? "NONE" : defectCategory;
+
+      const { data, error } = await supabase.rpc("complete_cnc_order", {
+        p_order_id: completingOrder.id,
+        p_actual_sheets: actualSheets,
+        p_defect_sheets: defectSheets,
+        p_defect_category: finalCategory,
+        p_defect_note: defectNote.trim() || null,
+      });
+
+      if (error) throw error;
+      if (data) upsertOrderLocal(data as ProductionOrder);
+      void refreshAll();
+
+      void notifyTelegram({
+        event: "CNC_COMPLETED",
+        orderCode: completingOrder.order_code,
+        projectName: completingOrder.project_name,
+        petCode: completingOrder.pet_code,
+        thicknessMm: completingOrder.thickness_mm,
+        plannedSheets: completingOrder.planned_sheets,
+        actualSheets,
+        defectSheets,
+        actorName: currentProfile.full_name,
+        note:
+          defectSheets > 0
+            ? `${DEFECT_CATEGORY_LABELS[finalCategory]}${
+                defectNote.trim() ? `: ${defectNote.trim()}` : ""
+              }`
+            : null,
+      });
+
+      showToast({
+        type: "success",
+        title: `Hoàn thành cắt CNC: ${completingOrder.order_code}`,
+        description: "Hệ thống đã tự cân đối tồn kho và chốt lệnh COMPLETED.",
+      });
+      setCompletingOrder(null);
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Chốt hoàn thành thất bại",
+        description: err instanceof Error ? err.message : "Vui lòng thử lại.",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const diffPreview = completingOrder
+    ? actualSheets - completingOrder.planned_sheets
+    : 0;
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-5">
+      {/* Header Mobile/Tablet */}
+      <div className="rounded-2xl bg-sky-700 text-white p-4 sm:p-5 shadow-md">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-extrabold uppercase tracking-wider text-sky-200">
+              Bảng điều hành máy CNC
+            </div>
+            <h1 className="text-xl sm:text-2xl font-extrabold mt-0.5">
+              Lệnh cần cắt CNC: {pendingCnc.length} đơn
+            </h1>
+          </div>
+          <div className="h-12 w-12 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
+            <Cpu className="h-7 w-7" />
+          </div>
+        </div>
+      </div>
+
+      {/* Pending CNC Orders */}
+      {pendingCnc.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-2">
+          <CheckCircle2 className="h-12 w-12 text-emerald-500 mx-auto" />
+          <div className="text-lg font-extrabold text-slate-800">
+            Máy CNC đang trống việc!
+          </div>
+          <p className="text-sm text-slate-500">
+            Khi Thủ kho bấm giao hàng cho CNC, lệnh mới sẽ tự hiện lên ngay tại đây.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {pendingCnc.map((order) => {
+            const colorName = getColorName(order.pet_code, order.thickness_mm);
+            const hasReceived = Boolean(order.cnc_received_at);
+            const operatorName = order.cnc_operator_id
+              ? profileMap[order.cnc_operator_id]?.full_name || "Thợ CNC"
+              : null;
+            const isBusy = busyId === order.id;
+
+            return (
+              <div
+                key={order.id}
+                className="rounded-3xl border-2 border-sky-300 bg-white p-4 sm:p-5 shadow-md space-y-4"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-lg font-extrabold text-slate-900">
+                        {order.order_code}
+                      </span>
+                      <OverdueBadge order={order} />
+                    </div>
+                    <p className="text-sm font-bold text-slate-700 mt-0.5">
+                      {order.project_name}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Hạn giao: {formatDateVN(order.due_date)} • Kho giao lúc:{" "}
+                      {formatDateTimeVN(order.warehouse_confirmed_at)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAuditOrder(order)}
+                    className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100"
+                    aria-label="Xem chi tiết lệnh"
+                  >
+                    <Eye className="h-5 w-5" />
+                  </button>
+                </div>
+
+                {/* Spec Banner */}
+                <div className="grid grid-cols-3 gap-2 rounded-2xl bg-slate-900 text-white p-3.5 items-center">
+                  <div className="col-span-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Vật tư cần cắt
+                    </div>
+                    <div className="text-xl sm:text-2xl font-extrabold mt-0.5">
+                      {order.pet_code} • {order.thickness_mm}mm
+                    </div>
+                    {colorName && (
+                      <div className="text-xs text-sky-300 font-semibold mt-0.5">
+                        {colorName}
+                      </div>
+                    )}
+                  </div>
+                  <div className="text-right border-l border-slate-700 pl-3">
+                    <div className="text-[11px] font-semibold uppercase text-slate-400">
+                      Số tấm
+                    </div>
+                    <div className="text-3xl font-extrabold text-sky-400 leading-none mt-1">
+                      {order.planned_sheets}
+                    </div>
+                    <div className="text-[11px] text-slate-300 font-semibold">
+                      tấm
+                    </div>
+                  </div>
+                </div>
+
+                {order.notes && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs font-medium text-amber-950">
+                    <strong>Chú thích kỹ thuật:</strong> {order.notes}
+                  </div>
+                )}
+
+                {order.warehouse_photo_url && (
+                  <a
+                    href={order.warehouse_photo_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block rounded-xl overflow-hidden border border-slate-200 bg-slate-100"
+                  >
+                    <img
+                      src={order.warehouse_photo_url}
+                      alt={`Ảnh kho giao ${order.order_code}`}
+                      className="w-full h-36 object-cover"
+                    />
+                  </a>
+                )}
+
+                {/* CAD Link Button */}
+                {order.cad_link ? (
+                  <a
+                    href={order.cad_link}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="touch-btn w-full min-h-[52px] rounded-2xl border-2 border-blue-600 bg-blue-50 hover:bg-blue-100 text-blue-800 font-extrabold text-base flex items-center justify-center gap-2"
+                  >
+                    <ExternalLink className="h-5 w-5" />
+                    MỞ FILE CAD / DXF FINAL
+                  </a>
+                ) : (
+                  <div className="rounded-xl bg-slate-100 px-3 py-2.5 text-xs font-medium text-slate-500 text-center">
+                    Chưa gắn link file CAD trên đơn này
+                  </div>
+                )}
+
+                {/* Stage 1 vs Stage 2 */}
+                {!hasReceived ? (
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void handleConfirmReceive(order)}
+                    className="touch-btn w-full min-h-[58px] rounded-2xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-base shadow-lg shadow-sky-600/20 flex items-center justify-center gap-2.5 disabled:opacity-60"
+                  >
+                    <Play className="h-5 w-5" />
+                    {isBusy
+                      ? "ĐANG XÁC NHẬN..."
+                      : "XÁC NHẬN NHẬN ĐỦ PET & BẮT ĐẦU CẮT"}
+                  </button>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-emerald-800 flex items-center justify-between gap-2">
+                      <span>
+                        Người đứng máy: <strong>{operatorName}</strong>
+                      </span>
+                      <span className="text-xs">
+                        Nhận lúc {formatDateTimeVN(order.cnc_received_at)}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => openCompleteModal(order)}
+                      className="touch-btn w-full min-h-[58px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-base shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2.5 disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="h-6 w-6" />
+                      NHẬP KẾT QUẢ & HOÀN THÀNH CẮT CNC
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Collapsible Completed History */}
+      <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowHistory((v) => !v)}
+          className="w-full flex items-center justify-between px-4 py-3.5 text-sm font-bold text-slate-800 hover:bg-slate-50"
+        >
+          <span>Đã cắt hoàn thành gần đây ({recentCompleted.length})</span>
+          {showHistory ? (
+            <ChevronUp className="h-4 w-4" />
+          ) : (
+            <ChevronDown className="h-4 w-4" />
+          )}
+        </button>
+
+        {showHistory && (
+          <div className="divide-y divide-slate-100 border-t border-slate-200">
+            {recentCompleted.length === 0 ? (
+              <p className="p-4 text-xs text-slate-500 text-center">
+                Chưa có lệnh nào hoàn thành.
+              </p>
+            ) : (
+              recentCompleted.map((order) => (
+                <div
+                  key={order.id}
+                  className="px-4 py-3 flex items-center justify-between gap-2 text-xs sm:text-sm"
+                >
+                  <div>
+                    <div className="font-bold text-slate-900">
+                      {order.order_code} — Thực dùng: {order.actual_sheets} tấm
+                      {order.defect_sheets > 0 && (
+                        <span className="text-rose-600 ml-1.5">
+                          (Lỗi: {order.defect_sheets})
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      Xong lúc: {formatDateTimeVN(order.cnc_completed_at)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAuditOrder(order)}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700"
+                  >
+                    Xem
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Touch-friendly Completion Modal */}
+      {completingOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-3 sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-lg rounded-3xl bg-white shadow-2xl border border-slate-200 overflow-hidden my-auto">
+            <div className="flex items-center justify-between px-5 py-4 bg-emerald-600 text-white">
+              <div>
+                <h3 className="text-lg font-extrabold">
+                  Chốt kết quả cắt: {completingOrder.order_code}
+                </h3>
+                <p className="text-xs text-emerald-100">
+                  {completingOrder.pet_code} ({completingOrder.thickness_mm}mm) — Kế hoạch:{" "}
+                  {completingOrder.planned_sheets} tấm
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCompletingOrder(null)}
+                className="p-1.5 rounded-lg hover:bg-white/15"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleCompleteSubmit}
+              className="p-5 space-y-5 max-h-[82vh] overflow-y-auto"
+            >
+              {/* Actual Sheets Stepper */}
+              <div className="space-y-2">
+                <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                  1. Tổng số tấm PET thực tế đã dùng (gồm cả tấm lỗi nếu có)
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActualSheets((v) => Math.max(0, v - 1))}
+                    className="h-14 w-14 rounded-2xl border-2 border-slate-300 bg-slate-100 flex items-center justify-center text-slate-800 active:scale-95"
+                    aria-label="Giảm 1 tấm thực tế"
+                  >
+                    <Minus className="h-6 w-6" />
+                  </button>
+                  <input
+                    type="number"
+                    min={0}
+                    required
+                    value={actualSheets}
+                    onChange={(e) =>
+                      setActualSheets(Math.max(0, Number(e.target.value)))
+                    }
+                    className="flex-1 h-14 rounded-2xl border-2 border-slate-300 text-center text-2xl font-extrabold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setActualSheets((v) => v + 1)}
+                    className="h-14 w-14 rounded-2xl border-2 border-slate-300 bg-slate-100 flex items-center justify-center text-slate-800 active:scale-95"
+                    aria-label="Tăng 1 tấm thực tế"
+                  >
+                    <Plus className="h-6 w-6" />
+                  </button>
+                </div>
+
+                {/* Live Stock Reconciliation Preview */}
+                <div
+                  className={`rounded-xl px-3.5 py-2 text-xs font-bold border ${
+                    diffPreview === 0
+                      ? "bg-slate-50 text-slate-700 border-slate-200"
+                      : diffPreview < 0
+                      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                      : "bg-amber-50 text-amber-900 border-amber-300"
+                  }`}
+                >
+                  {diffPreview === 0 &&
+                    "✓ Khớp đúng số tấm kế hoạch — Không thay đổi thêm tồn kho."}
+                  {diffPreview < 0 &&
+                    `✓ Dùng ít hơn kế hoạch — Hệ thống tự động HOÀN LẠI KHO +${Math.abs(
+                      diffPreview
+                    )} tấm nguyên.`}
+                  {diffPreview > 0 &&
+                    `⚠ Dùng nhiều hơn kế hoạch — Hệ thống tự động TRỪ THÊM KHO ${diffPreview} tấm.`}
+                </div>
+              </div>
+
+              {/* Defect Sheets Stepper */}
+              <div className="space-y-2">
+                <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                  2. Số tấm lỗi / hư hỏng (nếu có)
+                </label>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDefectSheets((v) => Math.max(0, v - 1))}
+                    className="h-14 w-14 rounded-2xl border-2 border-slate-300 bg-slate-100 flex items-center justify-center text-slate-800 active:scale-95"
+                    aria-label="Giảm 1 tấm lỗi"
+                  >
+                    <Minus className="h-6 w-6" />
+                  </button>
+                  <input
+                    type="number"
+                    min={0}
+                    max={actualSheets}
+                    value={defectSheets}
+                    onChange={(e) =>
+                      setDefectSheets(Math.max(0, Number(e.target.value)))
+                    }
+                    className={`flex-1 h-14 rounded-2xl border-2 text-center text-2xl font-extrabold focus:outline-none ${
+                      defectSheets > 0
+                        ? "border-rose-400 text-rose-700 bg-rose-50/40"
+                        : "border-slate-300 text-slate-900"
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDefectSheets((v) => Math.min(actualSheets, v + 1))
+                    }
+                    className="h-14 w-14 rounded-2xl border-2 border-slate-300 bg-slate-100 flex items-center justify-center text-slate-800 active:scale-95"
+                    aria-label="Tăng 1 tấm lỗi"
+                  >
+                    <Plus className="h-6 w-6" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Defect Attribution (Required when defectSheets > 0) */}
+              {defectSheets > 0 && (
+                <div className="rounded-2xl border-2 border-rose-200 bg-rose-50/70 p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-extrabold uppercase text-rose-800">
+                    <AlertTriangle className="h-4 w-4" />
+                    Phân loại nguyên nhân lỗi (để không quy trách nhiệm nhầm)
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {DEFECT_OPTIONS.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setDefectCategory(cat)}
+                        className={`text-left rounded-xl border px-3 py-2.5 text-xs font-bold transition-all ${
+                          defectCategory === cat
+                            ? "border-rose-600 bg-rose-600 text-white shadow-sm"
+                            : "border-rose-200 bg-white text-slate-800 hover:border-rose-400"
+                        }`}
+                      >
+                        {DEFECT_CATEGORY_LABELS[cat]}
+                      </button>
+                    ))}
+                  </div>
+
+                  <textarea
+                    rows={2}
+                    required
+                    value={defectNote}
+                    onChange={(e) => setDefectNote(e.target.value)}
+                    placeholder="Ghi rõ nguyên nhân (VD: Mất điện đột ngột giữa đường cắt / Lỗi file DXF lệch kích thước...)"
+                    className="w-full rounded-xl border border-rose-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-600 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCompletingOrder(null)}
+                  className="flex-1 h-12 rounded-2xl border border-slate-300 text-sm font-bold text-slate-700"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={busyId === completingOrder.id}
+                  className="flex-[2] h-12 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm sm:text-base font-extrabold shadow-md disabled:opacity-60"
+                >
+                  {busyId === completingOrder.id
+                    ? "Đang chốt dữ liệu..."
+                    : "Hoàn thành cắt CNC"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <AuditTrailModal
+        order={auditOrder}
+        onClose={() => setAuditOrder(null)}
+      />
+    </div>
+  );
+}

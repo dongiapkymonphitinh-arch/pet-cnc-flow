@@ -1,0 +1,23 @@
+"use client";
+
+import React from "react";
+import { useWorkspace } from "@/components/providers/WorkspaceProvider";
+import { GmDashboardView } from "@/components/roles/GmDashboardView";
+
+export default function DashboardPage() {
+  const { currentProfile } = useWorkspace();
+
+  if (
+    currentProfile.role !== "GM" &&
+    currentProfile.role !== "MANAGER" &&
+    currentProfile.role !== "ACCOUNTANT"
+  ) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
+        Báo cáo tổng hợp chỉ dành cho Ban Giám Đốc, Quản lý và Kế toán.
+      </div>
+    );
+  }
+
+  return <GmDashboardView />;
+}

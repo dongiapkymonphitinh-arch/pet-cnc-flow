@@ -1,0 +1,841 @@
+"use client";
+
+import React, { useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Award,
+  BellRing,
+  Bot,
+  Boxes,
+  CheckCircle2,
+  Clock,
+  Copy,
+  FileText,
+  MessageSquare,
+  Printer,
+  Send,
+  ShieldAlert,
+  Sparkles,
+} from "lucide-react";
+import { useWorkspace } from "@/components/providers/WorkspaceProvider";
+import { useToast } from "@/components/providers/ToastProvider";
+import {
+  computeFairKpiAndAnomalies,
+  computeInventoryForecast,
+  computeStageBottlenecks,
+  detectSlaBreaches,
+} from "@/lib/ai/factoryAnalytics";
+import { SimpleMarkdown } from "./SimpleMarkdown";
+
+type AiTab = "REPORT" | "CHAT" | "KPI_ROOTCAUSE" | "SLA_FORECAST";
+type PeriodFilter = "WEEK" | "MONTH" | "QUARTER" | "ALL";
+
+interface ChatMsg {
+  role: "user" | "assistant";
+  content: string;
+}
+
+const SUGGESTED_QUESTIONS = [
+  "Tháng này hao hụt bao nhiêu tấm PET, chủ yếu lỗi do người hay do máy?",
+  "Ai là thợ CNC có hiệu suất và điểm công bằng cao nhất hiện nay?",
+  "Khâu nào trong xưởng đang ngâm đơn lâu nhất và các đơn nào đang trễ hạn?",
+  "Mã tấm PET nào sắp hết hàng và cần đặt mua bao nhiêu tấm?",
+  "Có dấu hiệu bất thường nào về lô vật tư PET hoặc file DXF kỹ thuật không?",
+  "Đề xuất 3 việc cần cải tiến ngay để tăng sản lượng tuần tới?",
+];
+
+export function AiControlCenter() {
+  const { currentProfile, orders, inventory, profileMap } = useWorkspace();
+  const { showToast } = useToast();
+
+  const [tab, setTab] = useState<AiTab>("REPORT");
+
+  // Tab 1: Executive Report
+  const [period, setPeriod] = useState<PeriodFilter>("MONTH");
+  const [reportText, setReportText] = useState<string>("");
+  const [reportUsedGemini, setReportUsedGemini] = useState<boolean | null>(null);
+  const [reportLoading, setReportLoading] = useState(false);
+
+  // Tab 2: Chat
+  const [chatMessages, setChatMessages] = useState<ChatMsg[]>([
+    {
+      role: "assistant",
+      content:
+        "Xin chào! Tôi là **Trợ lý AI Xưởng PET-CNC**. Bạn có thể hỏi bất kỳ câu hỏi nào về sản lượng, tỷ lệ lỗi cá nhân/hệ thống, điểm nghẽn hoặc tồn kho tấm PET.",
+    },
+  ]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatLoading, setChatLoading] = useState(false);
+
+  // Tab 4: Manual SLA Scan
+  const [scanningSla, setScanningSla] = useState(false);
+
+  const bottlenecks = useMemo(() => computeStageBottlenecks(orders), [orders]);
+  const slaBreaches = useMemo(() => detectSlaBreaches(orders), [orders]);
+  const inventoryForecast = useMemo(
+    () => computeInventoryForecast(orders, inventory),
+    [orders, inventory]
+  );
+  const { fairKpis, anomalies } = useMemo(
+    () => computeFairKpiAndAnomalies(orders, profileMap),
+    [orders, profileMap]
+  );
+
+  const handleGenerateReport = async (sendToTelegram = false) => {
+    setReportLoading(true);
+    try {
+      const res = await fetch("/api/ai/report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ period, sendToTelegram }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        report?: string;
+        usedGemini?: boolean;
+        telegramSent?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || "Không tạo được báo cáo AI.");
+      }
+
+      setReportText(json.report || "");
+      setReportUsedGemini(Boolean(json.usedGemini));
+
+      if (sendToTelegram) {
+        showToast({
+          type: json.telegramSent ? "success" : "warning",
+          title: json.telegramSent
+            ? "Đã tạo báo cáo & gửi lên Telegram"
+            : "Đã tạo báo cáo (Telegram chưa cấu hình)",
+        });
+      } else {
+        showToast({
+          type: "success",
+          title: json.usedGemini
+            ? "Gemini AI đã hoàn tất báo cáo điều hành"
+            : "Đã tạo báo cáo thống kê tự động",
+        });
+      }
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Lỗi tạo báo cáo AI",
+        description: err instanceof Error ? err.message : "Vui lòng thử lại.",
+      });
+    } finally {
+      setReportLoading(false);
+    }
+  };
+
+  const handleCopyReport = async () => {
+    if (!reportText) return;
+    await navigator.clipboard.writeText(reportText);
+    showToast({
+      type: "success",
+      title: "Đã copy nội dung báo cáo",
+      description: "Bạn có thể dán thẳng vào nhóm Zalo Ban Giám Đốc.",
+    });
+  };
+
+  const handleSendChat = async (question?: string) => {
+    const text = (question ?? chatInput).trim();
+    if (!text || chatLoading) return;
+
+    const nextMessages: ChatMsg[] = [
+      ...chatMessages,
+      { role: "user", content: text },
+    ];
+    setChatMessages(nextMessages);
+    if (!question) setChatInput("");
+    setChatLoading(true);
+
+    try {
+      const res = await fetch("/api/ai/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messages: nextMessages.filter(
+            (m, i) => !(i === 0 && m.role === "assistant")
+          ),
+        }),
+      });
+
+      const json = (await res.json()) as {
+        ok?: boolean;
+        reply?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || "AI không thể trả lời lúc này.");
+      }
+
+      setChatMessages([
+        ...nextMessages,
+        { role: "assistant", content: json.reply || "" },
+      ]);
+    } catch (err) {
+      setChatMessages([
+        ...nextMessages,
+        {
+          role: "assistant",
+          content: `Xin lỗi, có lỗi xảy ra: ${
+            err instanceof Error ? err.message : "Vui lòng thử lại."
+          }`,
+        },
+      ]);
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  const handleTriggerSlaWatchdog = async () => {
+    setScanningSla(true);
+    try {
+      const res = await fetch("/api/cron/sla-watchdog", {
+        method: "POST",
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        breachesCount?: number;
+        criticalStockCount?: number;
+        telegramSent?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || "Không thể chạy quét SLA.");
+      }
+      showToast({
+        type: json.telegramSent ? "success" : "info",
+        title: `Phát hiện ${json.breachesCount ?? 0} cảnh báo SLA & ${
+          json.criticalStockCount ?? 0
+        } mã PET tồn thấp`,
+        description: json.telegramSent
+          ? "Đã bắn cảnh báo tổng hợp lên nhóm Telegram xưởng."
+          : "Đã cập nhật danh sách (Telegram chưa bật hoặc không có cảnh báo mới).",
+      });
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Quét SLA thất bại",
+        description: err instanceof Error ? err.message : "Vui lòng thử lại.",
+      });
+    } finally {
+      setScanningSla(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="rounded-2xl bg-gradient-to-r from-slate-900 via-blue-950 to-indigo-900 text-white p-5 sm:p-6 shadow-lg">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/20 border border-blue-400/30 px-3 py-1 text-xs font-bold text-blue-200">
+              <Sparkles className="h-3.5 w-3.5" />
+              TRÍ TUỆ NHÂN TẠO & TỰ ĐỘNG HÓA XƯỞNG PET
+            </div>
+            <h1 className="text-xl sm:text-2xl font-extrabold">
+              Trung tâm Phân tích AI, Báo cáo & Cảnh báo SLA
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
+              Biến dữ liệu sản xuất sạch thành báo cáo điều hành cho Sếp, đánh giá KPI công bằng cho thợ, truy vết lỗi gốc và dự báo nhập tấm PET tự động.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 text-center shrink-0">
+            <div className="rounded-xl bg-white/10 px-3 py-2">
+              <div className="text-lg font-extrabold text-amber-300">
+                {slaBreaches.length}
+              </div>
+              <div className="text-[11px] text-slate-200">Cảnh báo SLA</div>
+            </div>
+            <div className="rounded-xl bg-white/10 px-3 py-2">
+              <div className="text-lg font-extrabold text-rose-300">
+                {anomalies.length}
+              </div>
+              <div className="text-[11px] text-slate-200">Bất thường gốc</div>
+            </div>
+            <div className="rounded-xl bg-white/10 px-3 py-2">
+              <div className="text-lg font-extrabold text-emerald-300">
+                {
+                  inventoryForecast.filter((i) => i.riskLevel === "CRITICAL")
+                    .length
+                }
+              </div>
+              <div className="text-[11px] text-slate-200">PET sắp hết</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Navigation Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+        <button
+          type="button"
+          onClick={() => setTab("REPORT")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold transition-colors ${
+            tab === "REPORT"
+              ? "bg-blue-600 text-white shadow-sm"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+          }`}
+        >
+          <FileText className="h-4 w-4" />
+          Báo cáo Giám đốc AI
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab("CHAT")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold transition-colors ${
+            tab === "CHAT"
+              ? "bg-blue-600 text-white shadow-sm"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+          }`}
+        >
+          <MessageSquare className="h-4 w-4" />
+          Chat Hỏi-Đáp Dữ liệu
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab("KPI_ROOTCAUSE")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold transition-colors ${
+            tab === "KPI_ROOTCAUSE"
+              ? "bg-blue-600 text-white shadow-sm"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+          }`}
+        >
+          <Award className="h-4 w-4" />
+          Truy vết Lỗi & KPI Công bằng
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab("SLA_FORECAST")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold transition-colors ${
+            tab === "SLA_FORECAST"
+              ? "bg-blue-600 text-white shadow-sm"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+          }`}
+        >
+          <BellRing className="h-4 w-4" />
+          Cảnh báo SLA & Dự báo Kho ({slaBreaches.length})
+        </button>
+      </div>
+
+      {/* TAB 1: EXECUTIVE REPORT */}
+      {tab === "REPORT" && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold uppercase text-slate-500 mr-1">
+                Kỳ phân tích:
+              </span>
+              {(
+                [
+                  ["WEEK", "Tuần này"],
+                  ["MONTH", "Tháng này"],
+                  ["QUARTER", "Quý này"],
+                  ["ALL", "Tất cả"],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setPeriod(val)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                    period === val
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={reportLoading}
+                onClick={() => void handleGenerateReport(false)}
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-60"
+              >
+                <Sparkles className="h-4 w-4" />
+                {reportLoading ? "AI đang phân tích..." : "✨ Tạo Báo cáo AI"}
+              </button>
+
+              <button
+                type="button"
+                disabled={reportLoading}
+                onClick={() => void handleGenerateReport(true)}
+                className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs sm:text-sm font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-60"
+              >
+                <Send className="h-4 w-4" />
+                Tạo & Gửi Telegram
+              </button>
+
+              {reportText && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyReport()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    <Copy className="h-4 w-4" />
+                    Copy Zalo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                  >
+                    <Printer className="h-4 w-4" />
+                    In / PDF
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {reportText ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7 shadow-sm space-y-4">
+              {reportUsedGemini === false && (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900">
+                  Đang chạy ở chế độ <strong>Thống kê tự động nội bộ</strong>. Thêm{" "}
+                  <code>GEMINI_API_KEY</code> (miễn phí tại Google AI Studio) để AI viết nhận xét chuyên sâu và đọc ảnh Zalo.
+                </div>
+              )}
+              <SimpleMarkdown content={reportText} />
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-3">
+              <Bot className="h-12 w-12 text-blue-500 mx-auto" />
+              <div className="text-base font-extrabold text-slate-800">
+                Bấm &ldquo;✨ Tạo Báo cáo AI&rdquo; để tổng hợp tức thì
+              </div>
+              <p className="text-sm text-slate-500 max-w-lg mx-auto">
+                AI sẽ tự động đọc toàn bộ lệnh sản xuất, điểm nghẽn từng khâu, tỷ lệ lỗi cá nhân/hệ thống và tồn kho PET để viết báo cáo chuẩn gửi Ban Giám Đốc.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: CHAT WITH DATA */}
+      {tab === "CHAT" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white shadow-sm flex flex-col h-[540px]">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+              {chatMessages.map((msg, i) => (
+                <div
+                  key={i}
+                  className={`flex ${
+                    msg.role === "user" ? "justify-end" : "justify-start"
+                  }`}
+                >
+                  <div
+                    className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm ${
+                      msg.role === "user"
+                        ? "bg-blue-600 text-white font-medium"
+                        : "bg-slate-100 text-slate-800 border border-slate-200"
+                    }`}
+                  >
+                    {msg.role === "user" ? (
+                      msg.content
+                    ) : (
+                      <SimpleMarkdown content={msg.content} />
+                    )}
+                  </div>
+                </div>
+              ))}
+              {chatLoading && (
+                <div className="flex justify-start">
+                  <div className="rounded-2xl bg-slate-100 border border-slate-200 px-4 py-3 text-xs font-semibold text-slate-500 animate-pulse">
+                    AI đang đối chiếu dữ liệu xưởng từ Supabase...
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSendChat();
+              }}
+              className="border-t border-slate-200 p-3 flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder="Hỏi AI về sản lượng, thợ CNC, đơn trễ, tồn kho PET..."
+                className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-blue-600 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={chatLoading || !chatInput.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+              >
+                <Send className="h-4 w-4" />
+                Gửi
+              </button>
+            </form>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 h-fit">
+            <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+              Câu hỏi gợi ý bấm 1 chạm
+            </h3>
+            <div className="space-y-2">
+              {SUGGESTED_QUESTIONS.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  disabled={chatLoading}
+                  onClick={() => void handleSendChat(q)}
+                  className="w-full text-left rounded-xl border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 px-3 py-2.5 text-xs font-semibold text-slate-800 transition-colors"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: ROOT CAUSE & FAIR KPI */}
+      {tab === "KPI_ROOTCAUSE" && (
+        <div className="space-y-5">
+          {/* Stage Bottlenecks */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-900 flex items-center gap-2">
+                <Clock className="h-4 w-4 text-blue-600" />
+                Thời gian xử lý trung bình từng khâu (Phát hiện điểm nghẽn)
+              </h2>
+              <span className="rounded-full bg-amber-100 text-amber-900 px-3 py-1 text-xs font-bold">
+                Khâu chậm nhất: {bottlenecks.bottleneckStage} (
+                {bottlenecks.bottleneckHours}h)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+              <div className="rounded-xl border border-slate-200 p-3.5 bg-slate-50">
+                <div className="text-xs text-slate-500 font-semibold">
+                  1. Kế toán duyệt
+                </div>
+                <div className="text-xl font-extrabold text-slate-900 mt-1">
+                  {bottlenecks.accountantAvgHours} giờ
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3.5 bg-slate-50">
+                <div className="text-xs text-slate-500 font-semibold">
+                  2. Thủ kho giao hàng
+                </div>
+                <div className="text-xl font-extrabold text-slate-900 mt-1">
+                  {bottlenecks.warehouseAvgHours} giờ
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3.5 bg-slate-50">
+                <div className="text-xs text-slate-500 font-semibold">
+                  3. Chờ CNC nhận PET
+                </div>
+                <div className="text-xl font-extrabold text-slate-900 mt-1">
+                  {bottlenecks.cncQueueAvgHours} giờ
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3.5 bg-slate-50">
+                <div className="text-xs text-slate-500 font-semibold">
+                  4. Thời gian cắt CNC
+                </div>
+                <div className="text-xl font-extrabold text-slate-900 mt-1">
+                  {bottlenecks.cncCutAvgHours} giờ
+                </div>
+              </div>
+              <div className="rounded-xl border border-blue-200 p-3.5 bg-blue-50">
+                <div className="text-xs text-blue-700 font-bold">
+                  Tổng Lead Time
+                </div>
+                <div className="text-xl font-extrabold text-blue-900 mt-1">
+                  {bottlenecks.totalLeadAvgHours} giờ
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Root-Cause Anomalies */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+            <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-900 flex items-center gap-2">
+              <ShieldAlert className="h-4 w-4 text-rose-600" />
+              Truy vết Nguyên nhân gốc (Tách lỗi cá nhân vs lỗi hệ thống/vật tư)
+            </h2>
+
+            {anomalies.length === 0 ? (
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-sm font-semibold text-emerald-800 flex items-center gap-2">
+                <CheckCircle2 className="h-5 w-5" />
+                Chưa phát hiện mẫu lỗi lặp lại bất thường nào về vật tư, máy móc hay file kỹ thuật.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {anomalies.map((a) => (
+                  <div
+                    key={a.id}
+                    className={`rounded-xl border p-4 space-y-1.5 ${
+                      a.severity === "HIGH"
+                        ? "border-rose-300 bg-rose-50/70"
+                        : "border-amber-300 bg-amber-50/70"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 font-extrabold text-sm text-slate-900">
+                      <AlertTriangle
+                        className={`h-4 w-4 shrink-0 ${
+                          a.severity === "HIGH"
+                            ? "text-rose-600"
+                            : "text-amber-600"
+                        }`}
+                      />
+                      {a.title}
+                    </div>
+                    <p className="text-xs text-slate-700 leading-relaxed">
+                      {a.detail}
+                    </p>
+                    <div className="text-[11px] font-bold text-slate-600">
+                      Đơn liên quan: {a.affectedOrders.join(", ")}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Fair KPI Table */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+            <div>
+              <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-900 flex items-center gap-2">
+                <Award className="h-4 w-4 text-amber-500" />
+                Bảng Chấm Điểm KPI Công Bằng (Fair Score) cho Thợ CNC
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Công thức chỉ tính điểm trừ dựa trên <strong>Lỗi thao tác cá nhân</strong>, tự động loại trừ lỗi máy móc, mất điện, lỗi vật tư NCC hoặc lỗi file DXF.
+              </p>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2.5">Nhân sự</th>
+                    <th className="px-3 py-2.5 text-right">Số đơn</th>
+                    <th className="px-3 py-2.5 text-right">Tổng tấm</th>
+                    <th className="px-3 py-2.5 text-right">Lỗi cá nhân</th>
+                    <th className="px-3 py-2.5 text-right">Lỗi máy/NCC/DXF</th>
+                    <th className="px-3 py-2.5 text-right">Đúng hạn OTD</th>
+                    <th className="px-3 py-2.5 text-right">Điểm Công bằng</th>
+                    <th className="px-3 py-2.5">Xếp loại đề xuất</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {fairKpis.map((op) => (
+                    <tr key={op.id}>
+                      <td className="px-3 py-2.5 font-bold text-slate-900">
+                        {op.name}
+                      </td>
+                      <td className="px-3 py-2.5 text-right">{op.ordersCompleted}</td>
+                      <td className="px-3 py-2.5 text-right font-bold text-blue-700">
+                        {op.totalSheets}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-bold text-rose-600">
+                        {op.personalDefects} ({op.personalDefectRatePct}%)
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-slate-500">
+                        {op.nonPersonalDefects} (miễn trừ)
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-semibold">
+                        {op.otdRatePct}%
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-extrabold text-slate-900">
+                        {op.fairScore}/100
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span
+                          className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                            op.fairScore >= 90
+                              ? "bg-emerald-100 text-emerald-800"
+                              : op.fairScore >= 75
+                              ? "bg-blue-100 text-blue-800"
+                              : "bg-amber-100 text-amber-900"
+                          }`}
+                        >
+                          {op.tier}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                  {fairKpis.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={8}
+                        className="px-3 py-6 text-center text-sm text-slate-500"
+                      >
+                        Chưa có lệnh hoàn thành có định danh thợ CNC.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: SLA WATCHDOG & INVENTORY FORECAST */}
+      {tab === "SLA_FORECAST" && (
+        <div className="space-y-5">
+          {/* SLA Watchdog */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-900 flex items-center gap-2">
+                  <BellRing className="h-4 w-4 text-amber-600" />
+                  Cảnh báo Nghẽn Cổ Chai & Trễ Hạn (SLA Watchdog)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Tự động quét hàng ngày (09:00 sáng) qua Vercel Cron & bắn Telegram, hoặc bấm quét thủ công ngay.
+                </p>
+              </div>
+
+              {(currentProfile.role === "MANAGER" ||
+                currentProfile.role === "GM") && (
+                <button
+                  type="button"
+                  disabled={scanningSla}
+                  onClick={() => void handleTriggerSlaWatchdog()}
+                  className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-600 px-4 py-2 text-xs sm:text-sm font-extrabold text-slate-950 disabled:opacity-60"
+                >
+                  <Send className="h-4 w-4" />
+                  {scanningSla
+                    ? "Đang quét..."
+                    : "Quét & Gửi cảnh báo Telegram ngay"}
+                </button>
+              )}
+            </div>
+
+            {slaBreaches.length === 0 ? (
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-sm font-semibold text-emerald-800 flex items-center gap-2">
+                <CheckCircle2 className="h-5 w-5" />
+                Tuyệt vời! Hiện không có lệnh nào bị ngâm quá hạn ở các khâu.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                {slaBreaches.map((b) => (
+                  <div
+                    key={b.id}
+                    className={`p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                      b.severity === "HIGH" ? "bg-rose-50/50" : "bg-amber-50/40"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-extrabold text-sm text-slate-900">
+                          {b.orderCode}
+                        </span>
+                        <span className="rounded-md bg-slate-900 text-white px-2 py-0.5 text-[11px] font-bold">
+                          {b.targetRole}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-600 mt-0.5">
+                        {b.projectName}
+                      </div>
+                    </div>
+                    <div className="text-xs sm:text-sm font-bold text-rose-700">
+                      {b.message}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Inventory Burn-Rate Forecast */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+            <div>
+              <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-900 flex items-center gap-2">
+                <Boxes className="h-4 w-4 text-blue-600" />
+                Dự báo Tồn kho & Gợi ý Nhập tấm PET (30 ngày qua)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Tính dựa trên tốc độ tiêu thụ 30 ngày gần nhất trừ đi số tấm đang chờ Kế toán duyệt.
+              </p>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-slate-200 text-sm">
+                <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2.5">Mã PET</th>
+                    <th className="px-3 py-2.5 text-right">Tồn kho</th>
+                    <th className="px-3 py-2.5 text-right">Chờ duyệt</th>
+                    <th className="px-3 py-2.5 text-right">Tiêu thụ 30d</th>
+                    <th className="px-3 py-2.5 text-right">Tốc độ/ngày</th>
+                    <th className="px-3 py-2.5 text-right">Còn đủ cắt</th>
+                    <th className="px-3 py-2.5 text-right">Gợi ý đặt mua</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {inventoryForecast.map((f) => (
+                    <tr
+                      key={f.item.id}
+                      className={
+                        f.riskLevel === "CRITICAL"
+                          ? "bg-rose-50/50"
+                          : f.riskLevel === "WARNING"
+                          ? "bg-amber-50/40"
+                          : ""
+                      }
+                    >
+                      <td className="px-3 py-2.5 font-bold text-slate-900">
+                        {f.item.pet_code} ({f.item.thickness_mm}mm)
+                        {f.item.color_name && (
+                          <div className="text-xs font-normal text-slate-500">
+                            {f.item.color_name}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-extrabold">
+                        {f.item.stock_sheets}
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-amber-700 font-semibold">
+                        {f.pendingDemand}
+                      </td>
+                      <td className="px-3 py-2.5 text-right">{f.consumed30d}</td>
+                      <td className="px-3 py-2.5 text-right">
+                        {f.dailyBurnRate} tấm
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-bold">
+                        {f.daysOfStock !== null ? `~${f.daysOfStock} ngày` : "—"}
+                      </td>
+                      <td className="px-3 py-2.5 text-right">
+                        {f.recommendedOrderSheets > 0 ? (
+                          <span className="inline-block rounded-full bg-rose-600 text-white px-2.5 py-0.5 text-xs font-extrabold">
+                            Nhập +{f.recommendedOrderSheets} tấm
+                          </span>
+                        ) : (
+                          <span className="text-xs font-semibold text-emerald-700">
+                            Đủ dùng
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
