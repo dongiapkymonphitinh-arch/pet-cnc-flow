@@ -16,6 +16,7 @@ import { useToast } from "@/components/providers/ToastProvider";
 import { notifyTelegram } from "@/lib/telegram";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
 import { OverdueBadge } from "@/components/orders/OrderStatusBadge";
+import { PushNotificationToggle } from "@/components/notifications/PushNotificationToggle";
 import { formatDateTimeVN, formatDateVN, type ProductionOrder } from "@/lib/types";
 
 export function WarehouseMobileView() {
@@ -151,6 +152,8 @@ export function WarehouseMobileView() {
           </div>
         </div>
       </div>
+
+      <PushNotificationToggle variant="banner" />
 
       {/* Pending Cards */}
       {pendingWarehouse.length === 0 ? (

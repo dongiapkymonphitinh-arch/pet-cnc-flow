@@ -20,6 +20,7 @@ import { useToast } from "@/components/providers/ToastProvider";
 import { notifyTelegram } from "@/lib/telegram";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
 import { OverdueBadge } from "@/components/orders/OrderStatusBadge";
+import { PushNotificationToggle } from "@/components/notifications/PushNotificationToggle";
 import {
   DEFECT_CATEGORY_LABELS,
   formatDateTimeVN,
@@ -226,6 +227,8 @@ export function CncMobileView() {
           </div>
         </div>
       </div>
+
+      <PushNotificationToggle variant="banner" />
 
       {/* Pending CNC Orders */}
       {pendingCnc.length === 0 ? (

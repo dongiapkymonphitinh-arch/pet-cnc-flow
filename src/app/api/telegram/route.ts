@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { sendPushToRoles } from "@/lib/push/serverPush";
 import type { TelegramNotifyPayload } from "@/lib/telegram";
+import type { UserRole } from "@/lib/types";
 
 function escapeHtml(text: string): string {
   return text
@@ -8,6 +10,88 @@ function escapeHtml(text: string): string {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function buildWebPushContent(body: TelegramNotifyPayload): {
+  roles: UserRole[];
+  title: string;
+  message: string;
+  url: string;
+} {
+  const spec = `${body.petCode} (${body.thicknessMm}mm) — ${body.plannedSheets} tấm`;
+
+  switch (body.event) {
+    case "ORDER_CREATED":
+      return {
+        roles: ["ACCOUNTANT"],
+        title: `🆕 Lệnh mới chờ duyệt: ${body.orderCode}`,
+        message: `${body.projectName} | ${spec} (Lập bởi ${body.actorName})`,
+        url: "/",
+      };
+    case "ORDER_RESUBMITTED":
+      return {
+        roles: ["ACCOUNTANT"],
+        title: `🔄 Gửi duyệt lại: ${body.orderCode}`,
+        message: `${body.projectName} | ${spec}`,
+        url: "/",
+      };
+    case "ORDER_APPROVED":
+      return {
+        roles: ["WAREHOUSE"],
+        title: `📦 Xuất kho giao CNC: ${body.orderCode}`,
+        message: `Soạn ${spec} cho ${body.projectName} (KT ${body.actorName} đã duyệt)`,
+        url: "/",
+      };
+    case "ORDER_REJECTED":
+      return {
+        roles: ["MANAGER"],
+        title: `❌ Lệnh bị từ chối: ${body.orderCode}`,
+        message: `${body.projectName}${body.note ? ` — Lý do: ${body.note}` : ""}`,
+        url: "/",
+      };
+    case "WAREHOUSE_HANDOVER":
+      return {
+        roles: ["CNC"],
+        title: `⚙️ Kho đã giao hàng cho CNC: ${body.orderCode}`,
+        message: `Đã giao ${spec} (${body.projectName}). Bấm xác nhận nhận vật tư để cắt.`,
+        url: "/",
+      };
+    case "CNC_RECEIVED":
+      return {
+        roles: ["MANAGER"],
+        title: `▶️ CNC đã nhận PET & bắt đầu cắt: ${body.orderCode}`,
+        message: `${body.actorName} đã nhận đủ ${spec}`,
+        url: "/orders",
+      };
+    case "CNC_COMPLETED":
+      return {
+        roles: ["ACCOUNTANT", "MANAGER", "GM"],
+        title: `🏁 Hoàn thành cắt CNC: ${body.orderCode}`,
+        message: `${body.projectName} | Thực dùng: ${
+          body.actualSheets ?? body.plannedSheets
+        } tấm, Lỗi: ${body.defectSheets ?? 0} tấm`,
+        url: "/",
+      };
+    case "REMINDER":
+      return {
+        roles:
+          body.targetRoles && body.targetRoles.length > 0
+            ? body.targetRoles
+            : ["ACCOUNTANT", "WAREHOUSE", "CNC"],
+        title: `⏰ Nhắc xử lý lệnh: ${body.orderCode}`,
+        message: `${body.projectName} | ${spec}${
+          body.note ? ` — ${body.note}` : ""
+        }`,
+        url: "/",
+      };
+    default:
+      return {
+        roles: ["MANAGER"],
+        title: `📌 Cập nhật lệnh ${body.orderCode}`,
+        message: body.projectName,
+        url: "/",
+      };
+  }
 }
 
 function buildTelegramMessage(body: TelegramNotifyPayload): string {
@@ -118,6 +202,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const payload = (await request.json()) as TelegramNotifyPayload;
+
+    // 1. Luôn gửi Web Push Notification thẳng tới điện thoại đúng vai trò (kể cả khi tắt Telegram)
+    const pushSpec = buildWebPushContent(payload);
+    const pushResult = await sendPushToRoles({
+      roles: pushSpec.roles,
+      title: pushSpec.title,
+      body: pushSpec.message,
+      url: pushSpec.url,
+      tag: `order-${payload.orderCode}-${payload.event}`,
+    });
+
+    // 2. Gửi thêm Telegram nếu xưởng có bật
     const enabled = (process.env.TELEGRAM_ENABLED ?? "true").toLowerCase() !== "false";
     const token = (process.env.TELEGRAM_BOT_TOKEN ?? "").trim();
     const chatId = (process.env.TELEGRAM_CHAT_ID ?? "").trim();
@@ -125,14 +222,12 @@ export async function POST(request: Request) {
     if (!enabled || !token || !chatId) {
       return NextResponse.json({
         ok: true,
-        skipped: true,
-        reason: "Telegram chưa bật hoặc chưa cấu hình token/chat_id.",
+        push: pushResult,
+        telegramSkipped: true,
       });
     }
 
-    const payload = (await request.json()) as TelegramNotifyPayload;
     const text = buildTelegramMessage(payload);
-
     const tgRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -147,12 +242,12 @@ export async function POST(request: Request) {
     if (!tgRes.ok) {
       const errText = await tgRes.text();
       return NextResponse.json(
-        { ok: false, error: errText },
-        { status: 502 }
+        { ok: true, push: pushResult, telegramError: errText },
+        { status: 200 }
       );
     }
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, push: pushResult, telegramSent: true });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     return NextResponse.json({ ok: false, error: message }, { status: 500 });

@@ -8,6 +8,7 @@ import {
   detectSlaBreaches,
 } from "@/lib/ai/factoryAnalytics";
 import { callGemini, isGeminiConfigured } from "@/lib/ai/gemini";
+import { sendPushToRoles } from "@/lib/push/serverPush";
 import type { ProductionOrder, Profile, WarehouseInventory } from "@/lib/types";
 
 function getServiceSupabase() {
@@ -121,11 +122,22 @@ async function runAutomation(
 
   const telegramSent = await sendTelegramPlain(lines.join("\n"));
 
+  const pushResult = await sendPushToRoles({
+    roles: ["MANAGER", "ACCOUNTANT", "WAREHOUSE", "CNC", "GM"],
+    title: `🚨 Cảnh báo xưởng: ${breaches.length} đơn chậm / ${criticalStock.length} mã PET thấp`,
+    body: breaches[0]
+      ? `${breaches[0].orderCode} (${breaches[0].targetRole}): ${breaches[0].message}`
+      : `Có ${criticalStock.length} mã PET tồn kho dưới mức tối thiểu.`,
+    url: "/ai-assistant",
+    tag: "sla-watchdog-daily",
+  });
+
   return {
     mode: "sla-watchdog",
     breachesCount: breaches.length,
     criticalStockCount: criticalStock.length,
     telegramSent,
+    pushSent: pushResult.sent,
     breaches: breaches.slice(0, 10),
   };
 }

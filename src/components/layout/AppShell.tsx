@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
+import { PushNotificationToggle } from "@/components/notifications/PushNotificationToggle";
 import { ROLE_LABELS, type UserRole } from "@/lib/types";
 
 interface NavItem {
@@ -244,8 +245,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </div>
 
-        {/* Bottom Realtime + User Card */}
+        {/* Bottom Realtime + Push + User Card */}
         <div className="p-3 border-t border-slate-800/80 space-y-2.5 shrink-0 bg-slate-950">
+          <PushNotificationToggle variant="sidebar" />
+
           <div
             className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold border ${
               realtimeStatus === "connected"
@@ -323,6 +326,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PushNotificationToggle variant="topbar" />
+
             {/* Mobile Realtime Pill */}
             <span
               className={`lg:hidden inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold border ${

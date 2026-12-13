@@ -19,6 +19,7 @@ import { notifyTelegram } from "@/lib/telegram";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
 import { OrderPipelineStepper } from "@/components/orders/OrderPipelineStepper";
 import { OrderCardSkeleton } from "@/components/ui/Skeleton";
+import { PushNotificationToggle } from "@/components/notifications/PushNotificationToggle";
 import {
   OrderStatusBadge,
   OverdueBadge,
@@ -212,6 +213,8 @@ export function AccountantWorkspace() {
           Xuất CSV chuẩn MISA
         </Link>
       </div>
+
+      <PushNotificationToggle variant="banner" />
 
       {/* Pending Queue */}
       <section className="space-y-3">

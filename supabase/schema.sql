@@ -670,13 +670,45 @@ BEGIN
 END $$;
 
 -- ----------------------------------------------------------------------------
--- 12. DỮ LIỆU TỒN KHO PET MẪU BAN ĐẦU (CÓ THỂ SỬA HOẶC XÓA SAU)
+-- 12. BẢNG ĐĂNG KÝ WEB PUSH NOTIFICATION THEO VAI TRÒ (APP PWA)
 -- ----------------------------------------------------------------------------
-INSERT INTO public.warehouse_inventory (pet_code, color_name, thickness_mm, stock_sheets, min_stock_sheets)
-VALUES
-  ('PET-01', 'Trắng kem (Ivory)', 9, 45, 10),
-  ('PET-02', 'Xám nhạt (Light Grey)', 9, 60, 15),
-  ('PET-03', 'Xám đậm (Charcoal)', 12, 35, 10),
-  ('PET-04', 'Xanh Navy', 12, 20, 10),
-  ('PET-05', 'Vân gỗ sáng (Oak)', 12, 12, 10)
-ON CONFLICT (pet_code, thickness_mm) DO NOTHING;
+CREATE TABLE IF NOT EXISTS public.push_subscriptions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  role text NOT NULL CHECK (role IN ('MANAGER', 'ACCOUNTANT', 'WAREHOUSE', 'CNC', 'GM')),
+  endpoint text NOT NULL UNIQUE,
+  p256dh text NOT NULL,
+  auth text NOT NULL,
+  user_agent text DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_push_subs_role ON public.push_subscriptions(role);
+CREATE INDEX IF NOT EXISTS idx_push_subs_user ON public.push_subscriptions(user_id);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.push_subscriptions TO authenticated;
+GRANT ALL ON public.push_subscriptions TO service_role;
+
+ALTER TABLE public.push_subscriptions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "push_subs_select_own" ON public.push_subscriptions;
+CREATE POLICY "push_subs_select_own" ON public.push_subscriptions
+  FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "push_subs_insert_own" ON public.push_subscriptions;
+CREATE POLICY "push_subs_insert_own" ON public.push_subscriptions
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "push_subs_update_own" ON public.push_subscriptions;
+CREATE POLICY "push_subs_update_own" ON public.push_subscriptions
+  FOR UPDATE TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "push_subs_delete_own" ON public.push_subscriptions;
+CREATE POLICY "push_subs_delete_own" ON public.push_subscriptions
+  FOR DELETE TO authenticated
+  USING (auth.uid() = user_id);

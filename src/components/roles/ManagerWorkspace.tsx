@@ -35,6 +35,7 @@ import {
   formatDateVN,
   type OrderStatus,
   type ProductionOrder,
+  type UserRole,
 } from "@/lib/types";
 
 export function ManagerWorkspace() {
@@ -95,6 +96,13 @@ export function ManagerWorkspace() {
   const handleRemind = async (order: ProductionOrder) => {
     setRemindingId(order.id);
     try {
+      const targetMap: Record<OrderStatus, UserRole[]> = {
+        PENDING_ACCOUNTANT: ["ACCOUNTANT"],
+        PENDING_WAREHOUSE: ["WAREHOUSE"],
+        PENDING_CNC: ["CNC"],
+        REJECTED: ["MANAGER"],
+        COMPLETED: ["GM"],
+      };
       await notifyTelegram({
         event: "REMINDER",
         orderCode: order.order_code,
@@ -103,12 +111,13 @@ export function ManagerWorkspace() {
         thicknessMm: order.thickness_mm,
         plannedSheets: order.planned_sheets,
         actorName: currentProfile.full_name,
+        targetRoles: targetMap[order.status],
         note: `Trạng thái hiện tại: ${STATUS_LABELS[order.status]} (Hạn giao: ${formatDateVN(order.due_date)})`,
       });
       showToast({
         type: "success",
-        title: `Đã gửi nhắc nhở lệnh ${order.order_code}`,
-        description: "Thông báo đã được đẩy lên nhóm Telegram xưởng.",
+        title: `Đã gửi chuông nhắc lệnh ${order.order_code}`,
+        description: "Thông báo đã được đẩy tới điện thoại bộ phận phụ trách.",
       });
     } finally {
       setRemindingId(null);
@@ -549,7 +558,7 @@ export function ManagerWorkspace() {
                         className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
                       >
                         <BellRing className="h-3.5 w-3.5" />
-                        {remindingId === order.id ? "Đang gửi..." : "Nhắc Telegram"}
+                        {remindingId === order.id ? "Đang gửi..." : "Nhắc bộ phận"}
                       </button>
                     )}
 

@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Be_Vietnam_Pro } from "next/font/google";
 import "./globals.css";
 import { ToastProvider } from "@/components/providers/ToastProvider";
@@ -9,10 +9,26 @@ const beVietnamPro = Be_Vietnam_Pro({
   display: "swap",
 });
 
+export const viewport: Viewport = {
+  themeColor: "#0f172a",
+  width: "device-width",
+  initialScale: 1,
+};
+
 export const metadata: Metadata = {
-  title: "PET-CNC Flow — Điều phối sản xuất tấm PET không giấy",
+  title: "PET-CNC Flow — CVN Acoustics",
   description:
-    "Hệ thống quản lý lệnh sản xuất, duyệt xuất kho, vận hành CNC, kiểm soát tồn kho PET và xuất dữ liệu MISA.",
+    "Ứng dụng điều phối lệnh sản xuất, duyệt xuất kho, vận hành CNC, kiểm soát tồn kho PET và xuất dữ liệu MISA.",
+  manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "PET-CNC Flow",
+  },
+  icons: {
+    icon: "/icons/icon-192.png",
+    apple: "/icons/icon-192.png",
+  },
 };
 
 export default function RootLayout({

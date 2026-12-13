@@ -1,4 +1,4 @@
-import type { TelegramEventType } from "./types";
+import type { TelegramEventType, UserRole } from "./types";
 
 export interface TelegramNotifyPayload {
   event: TelegramEventType;
@@ -11,6 +11,7 @@ export interface TelegramNotifyPayload {
   defectSheets?: number;
   actorName: string;
   note?: string | null;
+  targetRoles?: UserRole[];
 }
 
 export async function notifyTelegram(payload: TelegramNotifyPayload): Promise<void> {
@@ -21,6 +22,6 @@ export async function notifyTelegram(payload: TelegramNotifyPayload): Promise<vo
       body: JSON.stringify(payload),
     });
   } catch {
-    // Thông báo Telegram chạy nền không làm gián đoạn thao tác sản xuất chính.
+    // Thông báo chạy nền không làm gián đoạn thao tác sản xuất chính.
   }
 }
