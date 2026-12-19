@@ -7,6 +7,7 @@ import { AccountantWorkspace } from "@/components/roles/AccountantWorkspace";
 import { WarehouseMobileView } from "@/components/roles/WarehouseMobileView";
 import { CncMobileView } from "@/components/roles/CncMobileView";
 import { GmDashboardView } from "@/components/roles/GmDashboardView";
+import { QsWorkspace } from "@/components/qs/QsWorkspace";
 
 export default function RoleHomePage() {
   const { currentProfile } = useWorkspace();
@@ -14,6 +15,8 @@ export default function RoleHomePage() {
   switch (currentProfile.role) {
     case "MANAGER":
       return <ManagerWorkspace />;
+    case "QS":
+      return <QsWorkspace />;
     case "ACCOUNTANT":
       return <AccountantWorkspace />;
     case "WAREHOUSE":

@@ -10,7 +10,8 @@ export default function AiAssistantPage() {
   if (
     currentProfile.role !== "GM" &&
     currentProfile.role !== "MANAGER" &&
-    currentProfile.role !== "ACCOUNTANT"
+    currentProfile.role !== "ACCOUNTANT" &&
+    currentProfile.role !== "QS"
   ) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">

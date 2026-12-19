@@ -1,4 +1,10 @@
-export type UserRole = "MANAGER" | "ACCOUNTANT" | "WAREHOUSE" | "CNC" | "GM";
+export type UserRole =
+  | "MANAGER"
+  | "ACCOUNTANT"
+  | "WAREHOUSE"
+  | "CNC"
+  | "GM"
+  | "QS";
 
 export type OrderStatus =
   | "PENDING_ACCOUNTANT"
@@ -38,6 +44,23 @@ export type TelegramEventType =
   | "CNC_COMPLETED"
   | "REMINDER";
 
+export type QsProjectStatus =
+  | "DRAFT"
+  | "QUOTED"
+  | "APPROVED"
+  | "IN_PRODUCTION"
+  | "SETTLED"
+  | "CANCELLED";
+
+export type QsItemCategory =
+  | "PET_PANEL"
+  | "CNC_SERVICE"
+  | "INSTALLATION"
+  | "ACCESSORY"
+  | "OTHER";
+
+export type QsPaymentStatus = "PENDING" | "PARTIAL" | "PAID";
+
 export interface Profile {
   id: string;
   full_name: string;
@@ -72,6 +95,7 @@ export interface ProductionOrder {
   contract_code: string | null;
   payment_status: PaymentStatus;
   contract_verified: boolean;
+  qs_project_id?: string | null;
 
   pet_code: string;
   thickness_mm: number;
@@ -118,8 +142,69 @@ export interface InventoryTransaction {
   created_at: string;
 }
 
+export interface QsProject {
+  id: string;
+  quote_code: string;
+  project_name: string;
+  customer_name: string;
+  customer_phone: string;
+  site_address: string;
+  contract_code: string;
+  status: QsProjectStatus;
+  sheet_area_m2: number;
+  default_waste_pct: number;
+  vat_pct: number;
+  discount_amount: number;
+  total_cost_estimate: number;
+  total_revenue_before_vat: number;
+  total_revenue_after_vat: number;
+  expected_delivery_date: string | null;
+  notes: string;
+  created_by: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface QsBoqItem {
+  id: string;
+  project_id: string;
+  sort_order: number;
+  item_name: string;
+  category: QsItemCategory;
+  pet_code: string;
+  color_name: string;
+  thickness_mm: number | null;
+  area_m2: number;
+  waste_pct: number;
+  estimated_sheets: number;
+  unit: string;
+  quantity: number;
+  unit_cost: number;
+  unit_price: number;
+  note: string;
+  created_at?: string;
+}
+
+export interface QsPayment {
+  id: string;
+  project_id: string;
+  milestone_name: string;
+  planned_amount: number;
+  paid_amount: number;
+  due_date: string | null;
+  paid_at: string | null;
+  payment_method: string;
+  status: QsPaymentStatus;
+  note: string;
+  recorded_by: string | null;
+  created_at?: string;
+}
+
 export const ROLE_LABELS: Record<UserRole, string> = {
   MANAGER: "Quản lý / Kỹ thuật",
+  QS: "Kỹ sư QS / Dự toán",
   ACCOUNTANT: "Kế toán",
   WAREHOUSE: "Thủ kho",
   CNC: "Vận hành CNC",
@@ -127,11 +212,12 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 };
 
 export const ROLE_BADGE_CLASSES: Record<UserRole, string> = {
-  MANAGER: "bg-blue-100 text-blue-800 border-blue-200",
-  ACCOUNTANT: "bg-violet-100 text-violet-800 border-violet-200",
-  WAREHOUSE: "bg-amber-100 text-amber-900 border-amber-300",
-  CNC: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  GM: "bg-slate-800 text-white border-slate-900",
+  MANAGER: "bg-blue-50 text-blue-700 border-blue-200",
+  QS: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  ACCOUNTANT: "bg-violet-50 text-violet-700 border-violet-200",
+  WAREHOUSE: "bg-amber-50 text-amber-800 border-amber-200",
+  CNC: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  GM: "bg-slate-900 text-white border-slate-900",
 };
 
 export const STATUS_LABELS: Record<OrderStatus, string> = {
@@ -143,11 +229,11 @@ export const STATUS_LABELS: Record<OrderStatus, string> = {
 };
 
 export const STATUS_BADGE_CLASSES: Record<OrderStatus, string> = {
-  PENDING_ACCOUNTANT: "bg-violet-100 text-violet-800 border-violet-300",
-  PENDING_WAREHOUSE: "bg-amber-100 text-amber-900 border-amber-300",
-  PENDING_CNC: "bg-sky-100 text-sky-900 border-sky-300",
-  COMPLETED: "bg-emerald-100 text-emerald-800 border-emerald-300",
-  REJECTED: "bg-rose-100 text-rose-800 border-rose-300",
+  PENDING_ACCOUNTANT: "bg-violet-50 text-violet-700 border-violet-200",
+  PENDING_WAREHOUSE: "bg-amber-50 text-amber-800 border-amber-200",
+  PENDING_CNC: "bg-sky-50 text-sky-700 border-sky-200",
+  COMPLETED: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  REJECTED: "bg-rose-50 text-rose-700 border-rose-200",
 };
 
 export const PAYMENT_LABELS: Record<PaymentStatus, string> = {
@@ -162,6 +248,38 @@ export const PAYMENT_BADGE_CLASSES: Record<PaymentStatus, string> = {
   DEPOSIT_PAID: "bg-amber-50 text-amber-800 border-amber-200",
   PAID: "bg-emerald-50 text-emerald-700 border-emerald-200",
   APPROVED_EXCEPTION: "bg-indigo-50 text-indigo-700 border-indigo-200",
+};
+
+export const QS_STATUS_LABELS: Record<QsProjectStatus, string> = {
+  DRAFT: "Đang bóc tách",
+  QUOTED: "Đã gửi báo giá",
+  APPROVED: "Đã chốt hợp đồng",
+  IN_PRODUCTION: "Đang sản xuất",
+  SETTLED: "Đã quyết toán",
+  CANCELLED: "Đã hủy",
+};
+
+export const QS_STATUS_BADGE_CLASSES: Record<QsProjectStatus, string> = {
+  DRAFT: "bg-slate-100 text-slate-700 border-slate-200",
+  QUOTED: "bg-blue-50 text-blue-700 border-blue-200",
+  APPROVED: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  IN_PRODUCTION: "bg-amber-50 text-amber-800 border-amber-200",
+  SETTLED: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  CANCELLED: "bg-rose-50 text-rose-700 border-rose-200",
+};
+
+export const QS_CATEGORY_LABELS: Record<QsItemCategory, string> = {
+  PET_PANEL: "Tấm tiêu âm PET",
+  CNC_SERVICE: "Gia công cắt CNC",
+  INSTALLATION: "Thi công lắp đặt",
+  ACCESSORY: "Phụ kiện (Keo/Nẹp/Khung)",
+  OTHER: "Hạng mục khác",
+};
+
+export const QS_PAYMENT_LABELS: Record<QsPaymentStatus, string> = {
+  PENDING: "Chưa thu",
+  PARTIAL: "Thu 1 phần",
+  PAID: "Đã thu đủ",
 };
 
 export const DEFECT_CATEGORY_LABELS: Record<DefectCategory, string> = {
@@ -216,7 +334,18 @@ export function formatDateTimeVN(iso: string | null | undefined): string {
   }).format(d);
 }
 
-export function isOrderOverdue(order: Pick<ProductionOrder, "due_date" | "status">): boolean {
+export function formatVnd(amount: number | null | undefined): string {
+  const num = Number(amount || 0);
+  return new Intl.NumberFormat("vi-VN", {
+    style: "currency",
+    currency: "VND",
+    maximumFractionDigits: 0,
+  }).format(num);
+}
+
+export function isOrderOverdue(
+  order: Pick<ProductionOrder, "due_date" | "status">
+): boolean {
   if (order.status === "COMPLETED" || order.status === "REJECTED") return false;
   const todayStr = new Date().toISOString().slice(0, 10);
   return order.due_date < todayStr;

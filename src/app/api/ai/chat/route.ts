@@ -28,7 +28,7 @@ export async function POST(request: Request) {
 
     if (
       !myProfile ||
-      !["GM", "MANAGER", "ACCOUNTANT"].includes(myProfile.role)
+      !["GM", "MANAGER", "ACCOUNTANT", "QS"].includes(myProfile.role)
     ) {
       return NextResponse.json(
         { error: "Chức năng Trợ lý AI chỉ dành cho Ban Giám Đốc, Quản lý và Kế toán." },

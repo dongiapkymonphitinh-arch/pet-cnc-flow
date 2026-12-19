@@ -27,3 +27,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# standalone archive folder (avoid committing nested node_modules / .env)
+/QS/

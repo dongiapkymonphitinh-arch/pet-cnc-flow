@@ -6,12 +6,12 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- ----------------------------------------------------------------------------
--- 1. BẢNG HỒ SƠ & PHÂN QUYỀN 5 VAI TRÒ (RBAC)
+-- 1. BẢNG HỒ SƠ & PHÂN QUYỀN 6 VAI TRÒ (RBAC)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.profiles (
   id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   full_name text NOT NULL,
-  role text NOT NULL CHECK (role IN ('MANAGER', 'ACCOUNTANT', 'WAREHOUSE', 'CNC', 'GM')),
+  role text NOT NULL CHECK (role IN ('MANAGER', 'ACCOUNTANT', 'WAREHOUSE', 'CNC', 'GM', 'QS')),
   is_active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -599,12 +599,12 @@ CREATE POLICY "orders_select_auth" ON public.production_orders
   FOR SELECT TO authenticated
   USING (true);
 
--- Tạo mới: Chỉ MANAGER, bắt buộc tạo ở trạng thái PENDING_ACCOUNTANT
+-- Tạo mới: MANAGER hoặc QS, bắt buộc tạo ở trạng thái PENDING_ACCOUNTANT
 DROP POLICY IF EXISTS "orders_insert_manager" ON public.production_orders;
 CREATE POLICY "orders_insert_manager" ON public.production_orders
   FOR INSERT TO authenticated
   WITH CHECK (
-    public.get_my_role() = 'MANAGER'
+    public.get_my_role() IN ('MANAGER', 'QS')
     AND status = 'PENDING_ACCOUNTANT'
   );
 

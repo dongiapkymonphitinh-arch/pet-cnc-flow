@@ -139,19 +139,25 @@ export function ManagerWorkspace() {
 
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            href="/inventory"
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-bold text-slate-700 shadow-sm hover:bg-slate-50"
+            href="/qs"
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-50"
           >
-            <Boxes className="h-4 w-4 text-amber-600" />
+            QS & Báo giá
+          </Link>
+          <Link
+            href="/inventory"
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-50"
+          >
+            <Boxes className="h-4 w-4 text-slate-500" />
             Kho PET
           </Link>
           <button
             type="button"
             onClick={handleOpenCreate}
-            className="touch-btn inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-md shadow-blue-600/20 hover:bg-blue-700"
+            className="touch-btn inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-blue-600 transition-colors"
           >
             <FilePlus2 className="h-4 w-4" />
-            + Tạo Lệnh Sản Xuất
+            + Tạo Lệnh SX
           </button>
         </div>
       </div>
@@ -176,7 +182,7 @@ export function ManagerWorkspace() {
         </div>
       )}
 
-      {/* Sleek KPI Cards */}
+      {/* Minimalist KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <button
           type="button"
@@ -185,16 +191,17 @@ export function ManagerWorkspace() {
               s === "PENDING_ACCOUNTANT" ? "ALL" : "PENDING_ACCOUNTANT"
             )
           }
-          className={`text-left rounded-2xl border bg-white p-3.5 shadow-sm transition-all border-t-4 border-t-violet-500 ${
+          className={`text-left rounded-2xl border bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all ${
             statusFilter === "PENDING_ACCOUNTANT"
-              ? "border-violet-500 ring-2 ring-violet-200 bg-violet-50/30"
-              : "border-slate-200 hover:border-violet-300"
+              ? "border-slate-900 ring-1 ring-slate-900"
+              : "border-slate-200/80 hover:border-slate-300"
           }`}
         >
-          <div className="text-[11px] font-bold uppercase tracking-wider text-violet-700">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+            <span className="h-2 w-2 rounded-full bg-violet-500" />
             Chờ Kế toán
           </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">
+          <div className="text-2xl font-extrabold text-slate-900 mt-1.5 tabular-nums">
             {stats.PENDING_ACCOUNTANT}
           </div>
         </button>
@@ -206,16 +213,17 @@ export function ManagerWorkspace() {
               s === "PENDING_WAREHOUSE" ? "ALL" : "PENDING_WAREHOUSE"
             )
           }
-          className={`text-left rounded-2xl border bg-white p-3.5 shadow-sm transition-all border-t-4 border-t-amber-500 ${
+          className={`text-left rounded-2xl border bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all ${
             statusFilter === "PENDING_WAREHOUSE"
-              ? "border-amber-500 ring-2 ring-amber-200 bg-amber-50/30"
-              : "border-slate-200 hover:border-amber-300"
+              ? "border-slate-900 ring-1 ring-slate-900"
+              : "border-slate-200/80 hover:border-slate-300"
           }`}
         >
-          <div className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+            <span className="h-2 w-2 rounded-full bg-amber-500" />
             Chờ Thủ kho
           </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">
+          <div className="text-2xl font-extrabold text-slate-900 mt-1.5 tabular-nums">
             {stats.PENDING_WAREHOUSE}
           </div>
         </button>
@@ -227,16 +235,17 @@ export function ManagerWorkspace() {
               s === "PENDING_CNC" ? "ALL" : "PENDING_CNC"
             )
           }
-          className={`text-left rounded-2xl border bg-white p-3.5 shadow-sm transition-all border-t-4 border-t-sky-500 ${
+          className={`text-left rounded-2xl border bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all ${
             statusFilter === "PENDING_CNC"
-              ? "border-sky-500 ring-2 ring-sky-200 bg-sky-50/30"
-              : "border-slate-200 hover:border-sky-300"
+              ? "border-slate-900 ring-1 ring-slate-900"
+              : "border-slate-200/80 hover:border-slate-300"
           }`}
         >
-          <div className="text-[11px] font-bold uppercase tracking-wider text-sky-800">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+            <span className="h-2 w-2 rounded-full bg-sky-500" />
             Đang cắt CNC
           </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">
+          <div className="text-2xl font-extrabold text-slate-900 mt-1.5 tabular-nums">
             {stats.PENDING_CNC}
           </div>
         </button>
@@ -246,16 +255,17 @@ export function ManagerWorkspace() {
           onClick={() =>
             setStatusFilter((s) => (s === "COMPLETED" ? "ALL" : "COMPLETED"))
           }
-          className={`text-left rounded-2xl border bg-white p-3.5 shadow-sm transition-all border-t-4 border-t-emerald-500 ${
+          className={`text-left rounded-2xl border bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all ${
             statusFilter === "COMPLETED"
-              ? "border-emerald-500 ring-2 ring-emerald-200 bg-emerald-50/30"
-              : "border-slate-200 hover:border-emerald-300"
+              ? "border-slate-900 ring-1 ring-slate-900"
+              : "border-slate-200/80 hover:border-slate-300"
           }`}
         >
-          <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+            <span className="h-2 w-2 rounded-full bg-emerald-500" />
             Hoàn thành
           </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">
+          <div className="text-2xl font-extrabold text-slate-900 mt-1.5 tabular-nums">
             {stats.COMPLETED}
           </div>
         </button>
@@ -265,37 +275,38 @@ export function ManagerWorkspace() {
           onClick={() =>
             setStatusFilter((s) => (s === "REJECTED" ? "ALL" : "REJECTED"))
           }
-          className={`text-left rounded-2xl border bg-white p-3.5 shadow-sm transition-all border-t-4 border-t-rose-500 ${
+          className={`text-left rounded-2xl border bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all ${
             statusFilter === "REJECTED"
-              ? "border-rose-500 ring-2 ring-rose-200 bg-rose-50/30"
-              : "border-slate-200 hover:border-rose-300"
+              ? "border-slate-900 ring-1 ring-slate-900"
+              : "border-slate-200/80 hover:border-slate-300"
           }`}
         >
-          <div className="text-[11px] font-bold uppercase tracking-wider text-rose-700">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+            <span className="h-2 w-2 rounded-full bg-rose-500" />
             Bị từ chối
           </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">
+          <div className="text-2xl font-extrabold text-slate-900 mt-1.5 tabular-nums">
             {stats.REJECTED}
           </div>
         </button>
 
         <Link
           href="/inventory"
-          className={`text-left rounded-2xl border p-3.5 shadow-sm transition-all border-t-4 ${
+          className={`text-left rounded-2xl border p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all ${
             stats.lowStock > 0
-              ? "border-rose-300 border-t-rose-600 bg-rose-50/60 hover:bg-rose-50"
-              : "border-slate-200 border-t-slate-400 bg-white hover:border-slate-300"
+              ? "border-rose-200 bg-rose-50/50 hover:bg-rose-50"
+              : "border-slate-200/80 bg-white hover:border-slate-300"
           }`}
         >
-          <div className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-700">
+          <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-500">
             {stats.lowStock > 0 ? (
-              <AlertTriangle className="h-3.5 w-3.5 text-rose-600" />
+              <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />
             ) : (
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
             )}
             Tồn kho thấp
           </div>
-          <div className="text-2xl font-extrabold text-slate-900 mt-1">
+          <div className="text-2xl font-extrabold text-slate-900 mt-1.5 tabular-nums">
             {stats.lowStock} mã
           </div>
         </Link>

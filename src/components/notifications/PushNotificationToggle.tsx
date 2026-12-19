@@ -284,7 +284,7 @@ export function PushNotificationToggle({
     );
   }
 
-  // Sidebar variant
+  // Sidebar variant (Light minimalist)
   return (
     <div className="space-y-1.5">
       {subscribed ? (
@@ -293,16 +293,16 @@ export function PushNotificationToggle({
             type="button"
             disabled={testing}
             onClick={() => void handleTestPush()}
-            className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-950/70 border border-emerald-700/60 px-2.5 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-900/70 disabled:opacity-60"
+            className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-2.5 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-60"
           >
             <BellRing className="h-3.5 w-3.5" />
-            {testing ? "Đang gửi..." : "Chuông: Đã bật (Thử)"}
+            {testing ? "Đang gửi..." : "Chuông: Đang bật"}
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleDisable()}
-            className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-rose-400"
+            className="p-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-400 hover:text-rose-600"
             title="Tắt thông báo trên thiết bị này"
           >
             <BellOff className="h-3.5 w-3.5" />
@@ -313,10 +313,10 @@ export function PushNotificationToggle({
           type="button"
           disabled={busy}
           onClick={() => void handleEnable()}
-          className="w-full flex items-center justify-center gap-2 rounded-xl bg-amber-400 hover:bg-amber-300 px-3 py-2 text-xs font-extrabold text-slate-950 shadow-sm disabled:opacity-60"
+          className="w-full flex items-center justify-center gap-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-2 text-xs font-bold text-amber-900 disabled:opacity-60 transition-colors"
         >
-          <Bell className="h-3.5 w-3.5" />
-          {busy ? "Đang kích hoạt..." : "🔔 Bật chuông báo đơn"}
+          <Bell className="h-3.5 w-3.5 text-amber-600" />
+          {busy ? "Đang bật..." : "Bật chuông báo đơn"}
         </button>
       )}
     </div>

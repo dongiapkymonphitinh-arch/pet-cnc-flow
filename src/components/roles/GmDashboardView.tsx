@@ -30,10 +30,12 @@ import {
 } from "recharts";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { exportAiDatasetCsv, exportAiDatasetJson } from "@/lib/misaColumns";
+import { calcProjectFinancials } from "@/lib/qs/calculations";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
 import {
   DEFECT_GROUP_MAP,
   STATUS_LABELS,
+  formatVnd,
   type OrderStatus,
   type ProductionOrder,
 } from "@/lib/types";
@@ -69,9 +71,52 @@ function getPeriodStart(period: PeriodFilter): Date | null {
 }
 
 export function GmDashboardView() {
-  const { currentProfile, orders, inventory, profileMap } = useWorkspace();
+  const {
+    currentProfile,
+    orders,
+    inventory,
+    profileMap,
+    qsProjects,
+    qsBoqItems,
+    qsPayments,
+  } = useWorkspace();
   const [period, setPeriod] = useState<PeriodFilter>("MONTH");
   const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
+
+  const qsFinancialSummary = useMemo(() => {
+    let totalContract = 0;
+    let totalPaid = 0;
+    let totalRemaining = 0;
+    let totalRevBeforeVat = 0;
+    let totalActualProfit = 0;
+
+    for (const p of qsProjects) {
+      if (p.status === "CANCELLED") continue;
+      const items = qsBoqItems.filter((i) => i.project_id === p.id);
+      const linked = orders.filter((o) => o.qs_project_id === p.id);
+      const pays = qsPayments.filter((x) => x.project_id === p.id);
+      const fin = calcProjectFinancials(p, items, linked, pays);
+      totalContract += fin.revenueAfterVat || p.total_revenue_after_vat;
+      totalPaid += fin.totalPaid;
+      totalRemaining += fin.remainingDebt;
+      totalRevBeforeVat += fin.revenueBeforeVat;
+      totalActualProfit += fin.actualProfit;
+    }
+
+    const avgMargin =
+      totalRevBeforeVat > 0
+        ? Number(((totalActualProfit / totalRevBeforeVat) * 100).toFixed(1))
+        : 0;
+
+    return {
+      projectCount: qsProjects.length,
+      totalContract,
+      totalPaid,
+      totalRemaining,
+      totalActualProfit,
+      avgMargin,
+    };
+  }, [qsProjects, qsBoqItems, qsPayments, orders]);
 
   const filteredOrders = useMemo(() => {
     const start = getPeriodStart(period);
@@ -300,13 +345,54 @@ export function GmDashboardView() {
 
           <Link
             href="/ai-assistant"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-600 transition-colors"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            ✨ Trợ lý AI Phân tích & Báo cáo
+            Trợ lý AI & Báo cáo
           </Link>
         </div>
       </div>
+
+      {/* QS & Tài chính Dự án Strip (Hiển thị khi có hồ sơ QS) */}
+      {qsFinancialSummary.projectCount > 0 && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <Link
+            href="/qs"
+            className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 transition-colors"
+          >
+            <div className="text-[11px] font-semibold text-slate-500">
+              Tổng HĐ & Dự toán QS ({qsFinancialSummary.projectCount})
+            </div>
+            <div className="text-lg sm:text-xl font-extrabold text-slate-900 mt-1.5 tabular-nums">
+              {formatVnd(qsFinancialSummary.totalContract)}
+            </div>
+          </Link>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <div className="text-[11px] font-semibold text-slate-500">
+              Doanh thu đã thu
+            </div>
+            <div className="text-lg sm:text-xl font-extrabold text-emerald-700 mt-1.5 tabular-nums">
+              {formatVnd(qsFinancialSummary.totalPaid)}
+            </div>
+          </div>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <div className="text-[11px] font-semibold text-slate-500">
+              Công nợ phải thu
+            </div>
+            <div className="text-lg sm:text-xl font-extrabold text-rose-600 mt-1.5 tabular-nums">
+              {formatVnd(qsFinancialSummary.totalRemaining)}
+            </div>
+          </div>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <div className="text-[11px] font-semibold text-slate-500">
+              Lợi nhuận thực tế sau CNC
+            </div>
+            <div className="text-lg sm:text-xl font-extrabold text-indigo-700 mt-1.5 tabular-nums">
+              {formatVnd(qsFinancialSummary.totalActualProfit)} ({qsFinancialSummary.avgMargin}%)
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 5 KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">

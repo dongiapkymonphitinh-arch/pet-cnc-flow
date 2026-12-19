@@ -7,19 +7,23 @@
     -webkit-tap-highlight-color: transparent;
   }
   body {
-    @apply bg-slate-50 text-slate-900 antialiased;
+    @apply bg-[#F8FAFC] text-slate-900 antialiased selection:bg-slate-900 selection:text-white;
   }
 }
 
 /* Nút thao tác lớn cho Thủ kho & Thợ CNC trên màn hình cảm ứng */
 .touch-btn {
-  @apply min-h-[52px] active:scale-[0.98] transition-all duration-150;
+  @apply min-h-[48px] active:scale-[0.98] transition-all duration-150;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(3px);
   }
   to {
     opacity: 1;
@@ -28,10 +32,10 @@
 }
 
 .animate-fade-in {
-  animation: fadeIn 0.2s ease-out both;
+  animation: fadeIn 0.18s ease-out both;
 }
 
-/* Scrollbar tinh gọn cho ERP */
+/* Scrollbar siêu mảnh kiểu Linear/Apple */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -42,12 +46,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.45);
+  background: rgba(148, 163, 184, 0.35);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.7);
+  background: rgba(100, 116, 139, 0.6);
 }
 
 @media print {
