@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Award,
   BellRing,
+  BookOpen,
   Bot,
   Boxes,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   FileText,
   MessageSquare,
   Printer,
+  Search,
   Send,
   ShieldAlert,
   Sparkles,
@@ -25,10 +27,11 @@ import {
   computeStageBottlenecks,
   detectSlaBreaches,
 } from "@/lib/ai/factoryAnalytics";
+import { CVN_KNOWLEDGE_CARDS } from "@/lib/ai/cvnKnowledgeBase";
 import { SimpleMarkdown } from "./SimpleMarkdown";
 import { AiReportVisualCharts } from "./AiReportVisualCharts";
 
-type AiTab = "REPORT" | "CHAT" | "KPI_ROOTCAUSE" | "SLA_FORECAST";
+type AiTab = "REPORT" | "CHAT" | "KPI_ROOTCAUSE" | "SLA_FORECAST" | "BRAIN";
 type PeriodFilter = "WEEK" | "MONTH" | "QUARTER" | "ALL";
 
 interface ChatMsg {
@@ -37,12 +40,12 @@ interface ChatMsg {
 }
 
 const SUGGESTED_QUESTIONS = [
-  "Tháng này hao hụt bao nhiêu tấm PET, chủ yếu lỗi do người hay do máy?",
-  "Ai là thợ CNC có hiệu suất và điểm công bằng cao nhất hiện nay?",
+  "Tháng này hao hụt bao nhiêu tấm PET, so với chuẩn KPI < 3% của xưởng CVN thì sao?",
+  "Quy ước màu ACI = dao SP và tách 2 tầng file DXF giao máy xiao như thế nào?",
+  "Ngàm vuông PET 9mm / 12mm cắt bao nhiêu mm và 3 ngưỡng thịt bắt buộc là gì?",
+  "Câu chữ chứng chỉ chống cháy & NRC chuẩn của CVN khi tư vấn khách là gì?",
   "Khâu nào trong xưởng đang ngâm đơn lâu nhất và các đơn nào đang trễ hạn?",
-  "Mã tấm PET nào sắp hết hàng và cần đặt mua bao nhiêu tấm?",
-  "Có dấu hiệu bất thường nào về lô vật tư PET hoặc file DXF kỹ thuật không?",
-  "Đề xuất 3 việc cần cải tiến ngay để tăng sản lượng tuần tới?",
+  "Cách xử lý sự cố máy Amor báo AL20.3 hoặc khi gặp mã CVELK / CVFG12-03?",
 ];
 
 export function AiControlCenter() {
@@ -50,6 +53,7 @@ export function AiControlCenter() {
   const { showToast } = useToast();
 
   const [tab, setTab] = useState<AiTab>("REPORT");
+  const [brainSearch, setBrainSearch] = useState("");
 
   // Tab 1: Executive Report
   const [period, setPeriod] = useState<PeriodFilter>("MONTH");
@@ -62,7 +66,7 @@ export function AiControlCenter() {
     {
       role: "assistant",
       content:
-        "Xin chào! Tôi là **Trợ lý AI Xưởng PET-CNC**. Bạn có thể hỏi bất kỳ câu hỏi nào về sản lượng, tỷ lệ lỗi cá nhân/hệ thống, điểm nghẽn hoặc tồn kho tấm PET.",
+        "Xin chào! Tôi là **Trợ lý AI CVN Acoustics** đã được nạp **108 quy tắc kỹ thuật & vận hành chuẩn CVN (18/12/2026)** cùng dữ liệu sản xuất thời gian thực. Bạn có thể hỏi về số liệu xưởng, KPI hao hụt (<3%), dao V máy Amor, DXF/nesting, ngàm, chứng chỉ hay bảo trì máy!",
     },
   ]);
   const [chatInput, setChatInput] = useState("");
@@ -331,6 +335,19 @@ export function AiControlCenter() {
         >
           <BellRing className="h-4 w-4" />
           Cảnh báo SLA & Dự báo Kho ({slaBreaches.length})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTab("BRAIN")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors ${
+            tab === "BRAIN"
+              ? "bg-slate-900 text-white shadow-sm"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          <BookOpen className="h-4 w-4 text-indigo-500" />
+          Bộ Não CVN (108 luật)
         </button>
       </div>
 
@@ -849,6 +866,115 @@ export function AiControlCenter() {
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: CVN TECHNICAL KNOWLEDGE BASE (108 RULES) */}
+      {tab === "BRAIN" && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
+                <BookOpen className="h-4 w-4 text-indigo-600" />
+                Bộ Não Tri Thức Kỹ Thuật CVN Acoustics (Bản 18/12/2026)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Đã nạp 108 quy tắc kỹ thuật & vận hành áp dụng ngay vào Chat AI, Báo cáo AI, Bóc tách QS và bộ tự chuẩn hóa mã PET (đã khóa bảo mật giá nội bộ & tách riêng 10 mục chờ Sếp duyệt).
+              </p>
+            </div>
+            <div className="relative w-full sm:w-72 shrink-0">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={brainSearch}
+                onChange={(e) => setBrainSearch(e.target.value)}
+                placeholder="Tìm dao V, ngàm, ACI, AL20.3, NRC..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-xs sm:text-sm text-slate-900 focus:bg-white focus:border-slate-900 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {CVN_KNOWLEDGE_CARDS.filter((card) => {
+              const q = brainSearch.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                card.title.toLowerCase().includes(q) ||
+                card.category.toLowerCase().includes(q) ||
+                card.summary.toLowerCase().includes(q) ||
+                card.tags.some((t) => t.toLowerCase().includes(q)) ||
+                card.details.some((d) => d.toLowerCase().includes(q))
+              );
+            }).map((card) => (
+              <div
+                key={card.id}
+                className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+                      {card.id} • {card.category}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${
+                        card.status === "ACTIVE"
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : "bg-amber-50 text-amber-800 border-amber-200"
+                      }`}
+                    >
+                      {card.status === "ACTIVE"
+                        ? "Đang áp dụng"
+                        : "Có mục chờ Sếp duyệt"}
+                    </span>
+                  </div>
+
+                  <div>
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                      {card.title}
+                    </h3>
+                    <p className="text-xs font-medium text-slate-600 mt-1">
+                      {card.summary}
+                    </p>
+                  </div>
+
+                  <ul className="space-y-1.5 text-xs text-slate-700 leading-relaxed pt-1 border-t border-slate-100">
+                    {card.details.map((line, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <span className="text-indigo-500 font-bold mt-0.5">•</span>
+                        <span>{line}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <div className="flex flex-wrap gap-1">
+                    {card.tags.slice(0, 4).map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600"
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab("CHAT");
+                      void handleSendChat(
+                        `Giải thích chi tiết và checklist áp dụng thực tế cho nhóm quy tắc "${card.title}" tại xưởng CVN.`
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800"
+                  >
+                    <Sparkles className="h-3 w-3 text-amber-400" />
+                    Hỏi AI chi tiết
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}

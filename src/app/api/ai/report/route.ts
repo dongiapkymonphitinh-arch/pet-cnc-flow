@@ -4,6 +4,7 @@ import {
   buildDeterministicExecutiveReport,
   buildFactoryContextSummary,
 } from "@/lib/ai/factoryAnalytics";
+import { buildCvnAiBrainPrompt } from "@/lib/ai/cvnKnowledgeBase";
 import { callGemini, isGeminiConfigured } from "@/lib/ai/gemini";
 import {
   getTodayDateVN,
@@ -135,13 +136,17 @@ export async function POST(request: Request) {
     let usedGemini = false;
 
     if (isGeminiConfigured()) {
-      const systemInstruction = `Bạn là Giám đốc Vận hành & Chuyên gia Lean Manufacturing tại xưởng gia công tấm tiêu âm PET Acoustic (quy mô <20 nhân sự).
-Hãy viết BÁO CÁO ĐIỀU HÀNH BẰNG TIẾNG VIỆT rõ ràng, súc tích, thực tế dựa TUYỆT ĐỐI trên số liệu JSON được cung cấp (không bịa thêm con số hoặc mã đơn không có trong dữ liệu).
+      const cvnReportBrain = buildCvnAiBrainPrompt("REPORT", auth.profile.role);
+      const systemInstruction = `Bạn là Giám đốc Vận hành & Chuyên gia Lean Manufacturing tại xưởng gia công tấm tiêu âm PET Acoustic (CVN Acoustics).
+Hãy viết BÁO CÁO ĐIỀU HÀNH BẰNG TIẾNG VIỆT rõ ràng, súc tích, thực tế dựa TUYỆT ĐỐI trên số liệu JSON được cung cấp (không bịa thêm con số hoặc mã đơn không có trong dữ liệu), và ĐỐI CHIẾU với chuẩn KPI chính thức của CVN bên dưới.
+
+${cvnReportBrain}
+
 Cấu trúc bắt buộc gồm 5 mục Markdown rõ ràng:
 ## 📊 BÁO CÁO ĐIỀU HÀNH XƯỞNG PET (${PERIOD_LABELS[period]})
-### 1. Điểm sáng & Kết quả sản xuất
+### 1. Điểm sáng & Kết quả sản xuất (đối chiếu KPI-A ≥ 30 tấm/ngày & hao hụt xưởng < 3%)
 ### 2. Điểm nghẽn quy trình & Cảnh báo SLA
-### 3. Truy vết Nguyên nhân Lỗi & Đánh giá Công bằng Nhân sự (tách bạch lỗi cá nhân vs lỗi máy/vật tư NCC/file kỹ thuật để đề xuất thưởng/đào tạo)
+### 3. Truy vết Nguyên nhân Lỗi (L1 Bản vẽ / L2 Thao tác / L3 Máy Amor / Vật tư NCC) & Đánh giá Công bằng Nhân sự
 ### 4. Dự báo Tồn kho & Kế hoạch Nhập vật tư PET
 ### 5. Top 3 Hành động ưu tiên ngay`;
 

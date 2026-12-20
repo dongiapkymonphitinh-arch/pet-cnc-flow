@@ -7,6 +7,10 @@ import {
   type GeminiContentPart,
 } from "@/lib/ai/gemini";
 import {
+  buildCvnAiBrainPrompt,
+  normalizeCvnPetCode,
+} from "@/lib/ai/cvnKnowledgeBase";
+import {
   getTodayDateVN,
   isSafeHttpUrl,
   toVietnamDateString,
@@ -93,10 +97,19 @@ function fallbackParseVietnameseOrder(
   const orderCodeMatch = cleanText.match(/(?:LSX|SỐ LỆNH SX)[:\s#-]*([A-Z0-9_-]+)/i);
   const order_code_base = normalizeOrderCodeBase(orderCodeMatch?.[1]);
 
-  const petCodeMatch = cleanText.match(/\b(PET[-\s]?\d{1,3}[A-Z]?|BS\d{2,4})\b/i);
-  let pet_code = petCodeMatch
+  const petCodeMatch = cleanText.match(
+    /\b(PET[-\s]?\d{1,3}[A-Z]?|BS\d{2,4}|CVELK\d{1,3}|CV[A-Z]{2}\s*(?:9|12|18|27)?[-\s]?\d{1,4}|BP[-\s]?\d{1,3}|OFI[-\s]?\d{1,3}|HOF-08)\b/i
+  );
+  const rawPetCode = petCodeMatch
     ? petCodeMatch[1].toUpperCase().replace(/\s+/, "-")
-    : catalog[0]?.pet_code || "PET-01";
+    : catalog[0]?.pet_code || "BS010";
+
+  const thickMatch = cleanText.match(/(\d{1,2})\s*mm/i);
+  const normPet = normalizeCvnPetCode(
+    rawPetCode,
+    thickMatch ? Math.max(1, Number(thickMatch[1])) : undefined
+  );
+  let pet_code = normPet.petCode;
 
   if (!petCodeMatch && catalog.length > 0) {
     const lower = cleanText.toLowerCase();
@@ -116,11 +129,12 @@ function fallbackParseVietnameseOrder(
     }
   }
 
-  const thickMatch = cleanText.match(/(\d{1,2})\s*mm/i);
   const matchedInv = catalog.find((c) => c.pet_code === pet_code);
   const thickness_mm = thickMatch
     ? Math.max(1, Number(thickMatch[1]))
-    : matchedInv?.thickness_mm || 9;
+    : normPet.wasNormalized
+    ? normPet.thicknessMm
+    : matchedInv?.thickness_mm || normPet.thicknessMm;
 
   const sheetsMatch = cleanText.match(/(\d{1,4})\s*(?:tấm|tam|t\b)/i);
   const planned_sheets = sheetsMatch ? Math.max(1, Number(sheetsMatch[1])) : 10;
@@ -269,10 +283,13 @@ export async function POST(request: Request) {
     }
 
     const todayStr = getTodayDateVN();
+    const cvnOrderBrain = buildCvnAiBrainPrompt("PARSE_ORDER");
     const systemInstruction = `Bạn là trợ lý điều phối sản xuất tại xưởng gia công cắt CNC tấm tiêu âm PET Acoustic (CVN Acoustics) tại Việt Nam.
 Nhiệm vụ: Đọc file PDF lệnh sản xuất (ví dụ tạo từ Grok Bot), ảnh chụp hoặc tin nhắn Zalo để trích xuất chính xác thông tin đơn hàng và TOÀN BỘ danh sách các dòng tấm PET cần cắt.
 Ngày hôm nay là: ${todayStr}.
 Danh mục tồn kho hiện có trong xưởng: ${JSON.stringify(catalog)}.
+
+${cvnOrderBrain}
 
 Quy tắc trích xuất:
 1. Nếu PDF có "SỐ LỆNH SX" là số thuần (VD: "1014"), hãy chuẩn hóa "order_code_base" thành "LSX-1014". Nếu đã có tiền tố chữ (VD: "LSX-2612-001"), giữ nguyên viết hoa. Nếu không có, để "".
@@ -334,13 +351,27 @@ Trả về JSON hợp lệ theo đúng schema sau (không bọc markdown):
         (it): it is Record<string, unknown> =>
           Boolean(it && typeof it === "object" && String((it as Record<string, unknown>).pet_code ?? "").trim())
       )
-      .map((it) => ({
-        pet_code: String(it.pet_code ?? "PET-01").toUpperCase().trim(),
-        color_name: String(it.color_name ?? "").trim(),
-        thickness_mm: Math.max(1, Math.round(Number(it.thickness_mm) || 9)),
-        planned_sheets: Math.max(1, Math.round(Number(it.planned_sheets) || 1)),
-        line_note: String(it.line_note ?? "").trim(),
-      }));
+      .map((it) => {
+        const rawThick = Number(it.thickness_mm);
+        const norm = normalizeCvnPetCode(
+          String(it.pet_code ?? "BS010"),
+          Number.isFinite(rawThick) && rawThick > 0 ? Math.round(rawThick) : undefined
+        );
+        const rawNote = String(it.line_note ?? "").trim();
+        const combinedNote =
+          norm.normalizationNote && !rawNote.includes(norm.normalizationNote)
+            ? rawNote
+              ? `${rawNote} (Chuẩn hóa mã: ${norm.normalizationNote})`
+              : `Chuẩn hóa mã CVN: ${norm.normalizationNote}`
+            : rawNote;
+        return {
+          pet_code: norm.petCode,
+          color_name: String(it.color_name ?? "").trim(),
+          thickness_mm: norm.thicknessMm,
+          planned_sheets: Math.max(1, Math.round(Number(it.planned_sheets) || 1)),
+          line_note: combinedNote,
+        };
+      });
 
     if (normalizedItems.length === 0) {
       normalizedItems.push({

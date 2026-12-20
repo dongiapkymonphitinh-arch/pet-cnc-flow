@@ -690,7 +690,7 @@ export function buildDeterministicExecutiveReport(
     `- **Tỷ lệ giao hàng đúng hạn (OTD):** **${
       totals.completedCount > 0 ? `${totals.otdRatePct}%` : "Chưa có đơn hoàn thành"
     }**.`,
-    `- **Sản lượng tấm PET thực cắt:** **${totals.totalActualSheets} tấm** (Lỗi/hao hụt: **${totals.totalDefectSheets} tấm** — tỷ lệ **${totals.defectRatePct}%**).`,
+    `- **Sản lượng tấm PET thực cắt:** **${totals.totalActualSheets} tấm** (Lỗi/hao hụt xưởng: **${totals.totalDefectSheets} tấm** — tỷ lệ **${totals.defectRatePct}%** | Chuẩn KPI xưởng CVN: **< 3%**, mục tiêu KPI-A **≥ 30 tấm/ngày**).`,
     topOperator
       ? `- **Nhân sự CNC tiêu biểu:** **${topOperator.name}** đạt **${topOperator.fairScore}/100 điểm** (${topOperator.ordersCompleted} đơn, ${topOperator.totalSheets} tấm, lỗi cá nhân ${topOperator.personalDefectRatePct}% — ${topOperator.tier}).`
       : "- **Nhân sự CNC:** Chưa có dữ liệu hoàn thành trong kỳ.",

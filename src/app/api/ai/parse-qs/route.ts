@@ -6,6 +6,10 @@ import {
   safeParseGeminiJson,
   type GeminiContentPart,
 } from "@/lib/ai/gemini";
+import {
+  buildCvnAiBrainPrompt,
+  normalizeCvnPetCode,
+} from "@/lib/ai/cvnKnowledgeBase";
 import { calcSheetsFromArea, STANDARD_PET_SHEET_AREA_M2 } from "@/lib/qs/calculations";
 import type { QsItemCategory } from "@/lib/types";
 
@@ -52,10 +56,17 @@ function fallbackParseQs(text: string): ParsedQsOutput {
   const areaMatch = clean.match(/(\d+(?:[.,]\d+)?)\s*(?:m2|m²|mét vuông)/i);
   const area = areaMatch ? Math.max(0.1, Number(areaMatch[1].replace(",", "."))) : 20;
   const thickMatch = clean.match(/(\d{1,2})\s*mm/i);
-  const thick = thickMatch ? Math.max(1, Number(thickMatch[1])) : 9;
-  const petMatch = clean.match(/\b(PET[-\s]?\d{1,3}|BS\d{2,4}|CVBP\d{2,4})\b/i);
-  const petCode = petMatch ? petMatch[1].toUpperCase().replace(/\s+/, "-") : "BS010";
-  const sheets = calcSheetsFromArea(area, 10, STANDARD_PET_SHEET_AREA_M2);
+  const petMatch = clean.match(
+    /\b(PET[-\s]?\d{1,3}|BS\d{2,4}|CVELK\d{1,3}|CV[A-Z]{2}\s*(?:9|12|18|27)?[-\s]?\d{1,4}|BP[-\s]?\d{1,3}|OFI[-\s]?\d{1,3}|HOF-08)\b/i
+  );
+  const rawPet = petMatch ? petMatch[1].toUpperCase().replace(/\s+/, "-") : "BS010";
+  const normPet = normalizeCvnPetCode(
+    rawPet,
+    thickMatch ? Math.max(1, Number(thickMatch[1])) : undefined
+  );
+  const petCode = normPet.petCode;
+  const thick = normPet.thicknessMm;
+  const sheets = calcSheetsFromArea(area, 15, STANDARD_PET_SHEET_AREA_M2);
 
   return {
     project_name: clean.split(/\r?\n/)[0]?.slice(0, 80) || "Dự án tiêu âm mới",
@@ -64,7 +75,7 @@ function fallbackParseQs(text: string): ParsedQsOutput {
     site_address: "",
     contract_code: "",
     notes: clean,
-    ai_summary: `Tự động quy đổi ${area}m² tấm ${petCode} (${thick}mm, +10% hao hụt) thành ${sheets} tấm chuẩn 1200×2400mm.`,
+    ai_summary: `Tự động quy đổi ${area}m² tấm ${petCode} (${thick}mm, +15% hao hụt chuẩn CVN) thành ${sheets} tấm chuẩn 1200×2400mm.`,
     items: [
       {
         item_name: `Tấm tiêu âm PET ${petCode} dày ${thick}mm`,
@@ -73,13 +84,13 @@ function fallbackParseQs(text: string): ParsedQsOutput {
         color_name: "",
         thickness_mm: thick,
         area_m2: area,
-        waste_pct: 10,
+        waste_pct: 15,
         estimated_sheets: sheets,
         unit: "tấm",
         quantity: sheets,
         unit_cost: 500000,
         unit_price: 850000,
-        note: "Khổ chuẩn 1200x2400mm (2.88m²/tấm)",
+        note: "Khổ chuẩn 2440x1220mm (vùng xếp hữu dụng 2400x1200mm = 2.88m²/tấm)",
       },
       {
         item_name: "Gia công cắt CNC tạo hình / vát cạnh",
@@ -167,8 +178,11 @@ export async function POST(request: Request) {
       });
     }
 
-    const systemInstruction = `Bạn là Kỹ sư QS (Quantity Surveyor) trưởng tại công ty CVN Acoustics chuyên cung cấp, cắt CNC & thi công tấm tiêu âm Polyester Fiber (PET) khổ chuẩn 1200x2400mm (2.88 m²/tấm).
+    const cvnQsBrain = buildCvnAiBrainPrompt("PARSE_QS");
+    const systemInstruction = `Bạn là Kỹ sư QS (Quantity Surveyor) trưởng tại công ty CVN Acoustics chuyên cung cấp, cắt CNC & thi công tấm tiêu âm Polyester Fiber (PET).
 Nhiệm vụ: Đọc tin nhắn Zalo / PDF / Ảnh bảng khối lượng hoặc yêu cầu báo giá của khách hàng, bóc tách thành danh sách hạng mục BOQ chuẩn xác.
+
+${cvnQsBrain}
 
 Quy tắc tính toán:
 - Với hạng mục category = "PET_PANEL":
@@ -268,12 +282,28 @@ Trả về JSON hợp lệ theo schema (không kèm markdown):
             ? Math.max(1, Number.isFinite(rawQty) && rawQty > 0 ? rawQty : estSheets)
             : Math.max(0, Number.isFinite(rawQty) && rawQty > 0 ? rawQty : area || 1);
 
+        const rawThick = Number(it.thickness_mm);
+        const norm =
+          cat === "PET_PANEL"
+            ? normalizeCvnPetCode(
+                String(it.pet_code ?? ""),
+                Number.isFinite(rawThick) && rawThick > 0
+                  ? Math.round(rawThick)
+                  : undefined
+              )
+            : {
+                petCode: "",
+                thicknessMm: Math.max(1, Math.round(rawThick || 9)),
+                wasNormalized: false,
+                normalizationNote: null,
+              };
+
         return {
           item_name: String(it.item_name ?? "").trim(),
           category: cat,
-          pet_code: String(it.pet_code ?? "").toUpperCase().trim(),
+          pet_code: norm.petCode,
           color_name: String(it.color_name ?? "").trim(),
-          thickness_mm: Math.max(1, Math.round(Number(it.thickness_mm) || 9)),
+          thickness_mm: norm.thicknessMm,
           area_m2: area,
           waste_pct: waste,
           estimated_sheets: estSheets,

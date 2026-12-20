@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireActiveProfile } from "@/lib/supabase/authGuard";
 import { buildFactoryContextSummary } from "@/lib/ai/factoryAnalytics";
+import { buildCvnAiBrainPrompt } from "@/lib/ai/cvnKnowledgeBase";
 import { callGemini, isGeminiConfigured, type GeminiContent } from "@/lib/ai/gemini";
 import type { ProductionOrder, Profile, WarehouseInventory } from "@/lib/types";
 
@@ -115,12 +116,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, usedGemini: false, reply });
     }
 
-    const systemInstruction = `Bạn là Trợ lý AI Phân tích Dữ liệu Xưởng CVN Flow.
+    const cvnBrain = buildCvnAiBrainPrompt("CHAT", auth.profile.role);
+    const systemInstruction = `Bạn là Trợ lý Kỹ thuật & Phân tích Dữ liệu Xưởng CVN Flow (CVN Acoustics).
 Quy tắc BẮT BUỘC:
-1. Chỉ trả lời dựa trên dữ liệu thực tế JSON đính kèm dưới đây. Nếu thông tin không có trong dữ liệu, nói rõ "Trong dữ liệu hiện tại chưa có thông tin này".
-2. Luôn dẫn chứng cụ thể mã đơn (VD: LSX-...), mã PET, tên nhân sự và con số chính xác.
-3. Khi đánh giá lỗi của thợ CNC, luôn phân biệt rõ lỗi thao tác cá nhân với lỗi máy móc/vật tư NCC/file DXF.
-4. Trả lời bằng tiếng Việt ngắn gọn, có cấu trúc gạch đầu dòng dễ đọc.
+1. Về SỐ LIỆU XƯỞNG (đơn hàng, tồn kho, năng suất, nhân sự): CHỈ trả lời dựa trên dữ liệu thực tế JSON đính kèm dưới đây. Nếu không có trong JSON, nói rõ "Trong dữ liệu hiện tại chưa có thông tin này".
+2. Về QUY CHUẨN KỸ THUẬT, CNC AMOR, DXF, NGÀM, HAO HỤT, CHỨNG CHỈ, BẢO TRÌ: Trả lời chuẩn xác theo BỘ NÃO TRI THỨC CVN bên dưới (108 quy tắc chính thức bản 18/12/2026).
+3. Luôn dẫn chứng cụ thể mã đơn (VD: LSX-...), mã PET, tên nhân sự, con số hoặc mã quy tắc chính xác.
+4. Khi đánh giá lỗi của thợ CNC, luôn phân biệt rõ 3 nhóm chuẩn CVN: L1 (bản vẽ/bóc tách), L2 (thao tác CNC cá nhân), L3 (máy Amor/dao cắt) và lỗi vật tư NCC.
+5. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng, có gạch đầu dòng hoặc bảng dễ đọc.
+
+${cvnBrain}
 
 DỮ LIỆU XƯỞNG THỜI GIAN THỰC:
 ${JSON.stringify(summary)}`;
