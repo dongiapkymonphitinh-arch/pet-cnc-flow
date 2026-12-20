@@ -10,10 +10,12 @@ import {
   Cpu,
   ExternalLink,
   Eye,
+  MapPin,
   Minus,
   Play,
   Plus,
   QrCode,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -22,6 +24,7 @@ import { useToast } from "@/components/providers/ToastProvider";
 import { notifyTelegram } from "@/lib/telegram";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
 import { OrderQrLabelModal } from "@/components/orders/OrderQrLabelModal";
+import { QcPreCutModal } from "@/components/workshop/QcPreCutModal";
 import { OverdueBadge } from "@/components/orders/OrderStatusBadge";
 import { PushNotificationToggle } from "@/components/notifications/PushNotificationToggle";
 import { OrderCardSkeleton } from "@/components/ui/Skeleton";
@@ -66,9 +69,14 @@ export function CncMobileView() {
     useState<DefectCategory>("PERSONAL_CNC");
   const [defectNote, setDefectNote] = useState("");
   const [defectPhotoFile, setDefectPhotoFile] = useState<File | null>(null);
+  // QC-2 Post-Cut 3-check state inside Complete modal
+  const [qc2DimOk, setQc2DimOk] = useState(true);
+  const [qc2CountLabelOk, setQc2CountLabelOk] = useState(true);
+  const [qc2PackedOk, setQc2PackedOk] = useState(true);
   const [showHistory, setShowHistory] = useState(false);
   const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
   const [qrOrder, setQrOrder] = useState<ProductionOrder | null>(null);
+  const [qcPreCutOrder, setQcPreCutOrder] = useState<ProductionOrder | null>(null);
 
   const pendingCnc = useMemo(
     () => orders.filter((o) => o.status === "PENDING_CNC"),
@@ -80,11 +88,15 @@ export function CncMobileView() {
     [orders]
   );
 
-  const getColorName = (petCode: string, thickness: number): string => {
+  const getInventoryMeta = (petCode: string, thickness: number) => {
     const item = inventory.find(
       (i) => i.pet_code === petCode && i.thickness_mm === thickness
     );
-    return item?.color_name || "";
+    return {
+      colorName: item?.color_name || "",
+      rackLocation: item?.rack_location || "",
+      batchLot: item?.batch_lot || "",
+    };
   };
 
   const handleConfirmReceive = async (order: ProductionOrder) => {
@@ -131,6 +143,9 @@ export function CncMobileView() {
     setDefectCategory("PERSONAL_CNC");
     setDefectNote("");
     setDefectPhotoFile(null);
+    setQc2DimOk(true);
+    setQc2CountLabelOk(true);
+    setQc2PackedOk(true);
   };
 
   const handleCompleteSubmit = async (e: React.FormEvent) => {
@@ -212,7 +227,26 @@ export function CncMobileView() {
       }
 
       if (error) throw error;
-      if (data) upsertOrderLocal(data as ProductionOrder);
+      let latestOrder = data as ProductionOrder | null;
+
+      // Save QC-2 Post-Cut gate proof (non-blocking if v4 SQL not yet run)
+      try {
+        const { data: qcData } = await supabase.rpc("save_order_qc_gate", {
+          p_order_id: completingOrder.id,
+          p_gate: "POST_CUT",
+          p_payload: {
+            passed: qc2DimOk && qc2CountLabelOk && qc2PackedOk,
+            dimension_ok: qc2DimOk,
+            count_and_label_ok: qc2CountLabelOk,
+            packed_qr_ok: qc2PackedOk,
+          },
+        });
+        if (qcData) latestOrder = qcData as ProductionOrder;
+      } catch {
+        // non-blocking
+      }
+
+      if (latestOrder) upsertOrderLocal(latestOrder);
       void refreshAll();
 
       void notifyTelegram({
@@ -292,7 +326,10 @@ export function CncMobileView() {
       ) : (
         <div className="space-y-4">
           {pendingCnc.map((order) => {
-            const colorName = getColorName(order.pet_code, order.thickness_mm);
+            const { colorName, rackLocation, batchLot } = getInventoryMeta(
+              order.pet_code,
+              order.thickness_mm
+            );
             const hasReceived = Boolean(order.cnc_received_at);
             const operatorName = order.cnc_operator_id
               ? profileMap[order.cnc_operator_id]?.full_name || "Thợ CNC"
@@ -346,6 +383,21 @@ export function CncMobileView() {
                         {colorName}
                       </div>
                     )}
+                    {(rackLocation || batchLot) && (
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                        {rackLocation && (
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-sky-400/20 border border-sky-400/40 px-2 py-0.5 text-[11px] font-extrabold text-sky-200">
+                            <MapPin className="h-3 w-3 shrink-0" />
+                            {rackLocation}
+                          </span>
+                        )}
+                        {batchLot && (
+                          <span className="inline-flex items-center rounded-lg bg-white/10 px-2 py-0.5 text-[11px] font-mono font-bold text-slate-200">
+                            Lô: {batchLot}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="text-right border-l border-slate-700 pl-3">
                     <div className="text-[11px] font-semibold uppercase text-slate-400">
@@ -380,6 +432,31 @@ export function CncMobileView() {
                     />
                   </a>
                 )}
+
+                {/* QC-1 Pre-Cut Button (AI Vision Color & Surface Check) */}
+                <button
+                  type="button"
+                  onClick={() => setQcPreCutOrder(order)}
+                  className={`w-full min-h-[50px] rounded-2xl border-2 px-4 py-2.5 flex items-center justify-between gap-2 text-xs sm:text-sm font-extrabold transition-colors ${
+                    order.qc_pre_cut?.passed
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                      : order.qc_pre_cut && !order.qc_pre_cut.passed
+                      ? "border-rose-300 bg-rose-50 text-rose-800"
+                      : "border-indigo-200 bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100/70"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2 text-left">
+                    <ShieldCheck className="h-5 w-5 shrink-0" />
+                    {order.qc_pre_cut?.passed
+                      ? "✓ QC-1 Trước cắt: ĐẠT (Đã soi lô màu & bề mặt)"
+                      : order.qc_pre_cut && !order.qc_pre_cut.passed
+                      ? "⚠ QC-1 Cảnh báo tấm lỗi — Bấm xem / kiểm lại"
+                      : "QC-1 Trước cắt: Chụp ảnh để AI soi lệch màu & vết dơ"}
+                  </span>
+                  <span className="text-[11px] underline shrink-0">
+                    {order.qc_pre_cut ? "Xem lại" : "Kiểm ngay"}
+                  </span>
+                </button>
 
                 {/* CAD Link Button */}
                 {safeCad ? (
@@ -692,6 +769,43 @@ export function CncMobileView() {
                 </div>
               )}
 
+              {/* QC-2 Post-Cut Compact 3-Check */}
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3.5 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase text-emerald-900">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                  3. QC-2 Sau cắt CNC (Chặn hàng lỗi/thiếu ra công trình)
+                </div>
+                {(
+                  [
+                    [qc2DimOk, setQc2DimOk, "Đo kiểm kích thước đạt ±0,5mm & đúng góc dao V"],
+                    [qc2CountLabelOk, setQc2CountLabelOk, "Đủ số lượng chi tiết & đã ghi bút lông mã tấm mặt sau"],
+                    [qc2PackedOk, setQc2PackedOk, "Đã xếp kiện chống va đập, sẵn sàng dán Tem QR"],
+                  ] as const
+                ).map(([checked, setter, label], idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setter(!checked)}
+                    className={`w-full min-h-[42px] flex items-center gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-bold transition-colors ${
+                      checked
+                        ? "border-emerald-300 bg-white text-emerald-950"
+                        : "border-slate-200 bg-white/60 text-slate-600"
+                    }`}
+                  >
+                    <span
+                      className={`h-4 w-4 rounded flex items-center justify-center shrink-0 text-[10px] border ${
+                        checked
+                          ? "bg-emerald-600 border-emerald-600 text-white"
+                          : "border-slate-300 bg-white"
+                      }`}
+                    >
+                      {checked ? "✓" : ""}
+                    </span>
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+
               <div className="flex items-center gap-2.5 pt-2">
                 <button
                   type="button"
@@ -729,6 +843,22 @@ export function CncMobileView() {
         }
         onClose={() => setQrOrder(null)}
       />
+
+      {qcPreCutOrder && (
+        <QcPreCutModal
+          order={qcPreCutOrder}
+          rackLocation={
+            getInventoryMeta(qcPreCutOrder.pet_code, qcPreCutOrder.thickness_mm)
+              .rackLocation
+          }
+          batchLot={
+            getInventoryMeta(qcPreCutOrder.pet_code, qcPreCutOrder.thickness_mm)
+              .batchLot
+          }
+          onSaved={(updated) => upsertOrderLocal(updated)}
+          onClose={() => setQcPreCutOrder(null)}
+        />
+      )}
     </div>
   );
 }

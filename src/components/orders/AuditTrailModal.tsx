@@ -215,6 +215,79 @@ export function AuditTrailModal({ order, onClose }: AuditTrailModalProps) {
             </div>
           )}
 
+          {/* QC-1 Pre-Cut & QC-2 Post-Cut Proof */}
+          {(order.qc_pre_cut || order.qc_post_cut) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {order.qc_pre_cut && (
+                <div
+                  className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                    order.qc_pre_cut.passed
+                      ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                      : "border-rose-200 bg-rose-50 text-rose-950"
+                  }`}
+                >
+                  <div className="font-extrabold">
+                    QC-1 Trước cắt:{" "}
+                    {order.qc_pre_cut.passed ? "✓ ĐẠT" : "⚠ CẢNH BÁO"}
+                  </div>
+                  {order.qc_pre_cut.ai_verdict && (
+                    <div className="text-[11px] font-semibold">
+                      AI Vision: {order.qc_pre_cut.ai_verdict}
+                    </div>
+                  )}
+                  <div className="text-[10px] opacity-80">
+                    {order.qc_pre_cut.checked_by} •{" "}
+                    {formatDateTimeVN(order.qc_pre_cut.checked_at)}
+                  </div>
+                  {safeExternalUrl(order.qc_pre_cut.photo_url) && (
+                    <a
+                      href={safeExternalUrl(order.qc_pre_cut.photo_url) || "#"}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block rounded-lg overflow-hidden border border-black/10 mt-1"
+                    >
+                      <img
+                        src={safeExternalUrl(order.qc_pre_cut.photo_url) || ""}
+                        alt="Ảnh QC-1 trước cắt"
+                        className="w-full h-28 object-cover"
+                      />
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {order.qc_post_cut && (
+                <div
+                  className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+                    order.qc_post_cut.passed
+                      ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
+                      : "border-amber-200 bg-amber-50 text-amber-950"
+                  }`}
+                >
+                  <div className="font-extrabold">
+                    QC-2 Sau cắt:{" "}
+                    {order.qc_post_cut.passed ? "✓ ĐẠT" : "⚠ CHƯA ĐẠT ĐỦ"}
+                  </div>
+                  <div className="text-[11px] space-y-0.5">
+                    <div>
+                      {order.qc_post_cut.dimension_ok ? "✓" : "✗"} Kích thước ±0,5mm & góc V
+                    </div>
+                    <div>
+                      {order.qc_post_cut.count_and_label_ok ? "✓" : "✗"} Đủ món & ghi mã mặt sau
+                    </div>
+                    <div>
+                      {order.qc_post_cut.packed_qr_ok ? "✓" : "✗"} Đóng kiện & dán Tem QR
+                    </div>
+                  </div>
+                  <div className="text-[10px] opacity-80">
+                    {order.qc_post_cut.checked_by} •{" "}
+                    {formatDateTimeVN(order.qc_post_cut.checked_at)}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* QC Defect Photo */}
           {safeDefectPhoto && (
             <div className="space-y-1.5">

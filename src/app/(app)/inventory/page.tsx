@@ -7,6 +7,7 @@ import {
   Boxes,
   CheckCircle2,
   History,
+  MapPin,
   Plus,
   Scissors,
   Wrench,
@@ -18,6 +19,7 @@ import { useToast } from "@/components/providers/ToastProvider";
 import { computeInventoryForecast } from "@/lib/ai/factoryAnalytics";
 import { OffcutInventoryTab } from "@/components/inventory/OffcutInventoryTab";
 import { MachineMaintenanceTab } from "@/components/inventory/MachineMaintenanceTab";
+import { SuppliesToolsTab } from "@/components/inventory/SuppliesToolsTab";
 import { Modal } from "@/components/ui/Modal";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import {
@@ -34,10 +36,18 @@ export default function InventoryPage() {
 
   const canModify =
     currentProfile.role === "MANAGER" || currentProfile.role === "ACCOUNTANT";
+  const canEditLocation =
+    currentProfile.role === "MANAGER" ||
+    currentProfile.role === "WAREHOUSE" ||
+    currentProfile.role === "ACCOUNTANT";
 
   const [activeTab, setActiveTab] = useState<
-    "STOCK" | "OFFCUTS" | "MAINTENANCE" | "LEDGER"
+    "STOCK" | "SUPPLIES" | "OFFCUTS" | "MAINTENANCE" | "LEDGER"
   >("STOCK");
+  const [locItem, setLocItem] = useState<WarehouseInventory | null>(null);
+  const [locRack, setLocRack] = useState("");
+  const [locBatch, setLocBatch] = useState("");
+  const [locSaving, setLocSaving] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [mode, setMode] = useState<"IMPORT" | "MANUAL_ADJUST">("IMPORT");
   const [petCode, setPetCode] = useState("");
@@ -62,6 +72,47 @@ export default function InventoryPage() {
     }
     return map;
   }, [orders, inventory]);
+
+  const openLocationModal = (item: WarehouseInventory) => {
+    setLocItem(item);
+    setLocRack(item.rack_location || "");
+    setLocBatch(item.batch_lot || "");
+  };
+
+  const handleSaveLocation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!locItem) return;
+    setLocSaving(true);
+    try {
+      const { error } = await supabase.rpc("update_pet_location", {
+        p_inventory_id: locItem.id,
+        p_rack_location: locRack.trim(),
+        p_batch_lot: locBatch.trim().toUpperCase(),
+        p_rack_photo_url: null,
+      });
+      if (error) throw error;
+      showToast({
+        type: "success",
+        title: `Đã lưu vị trí kệ cho ${locItem.pet_code}`,
+        description: `${locRack.trim() || "Chưa gắn kệ"}${
+          locBatch.trim() ? ` • Lô ${locBatch.trim().toUpperCase()}` : ""
+        }`,
+      });
+      setLocItem(null);
+      await refreshAll();
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Chưa lưu được vị trí kệ",
+        description:
+          err instanceof Error
+            ? err.message
+            : "Hãy chạy file SQL v4_smart_warehouse_and_qc.sql trên Supabase.",
+      });
+    } finally {
+      setLocSaving(false);
+    }
+  };
 
   const openImportNew = () => {
     setMode("IMPORT");
@@ -213,6 +264,19 @@ export default function InventoryPage() {
 
         <button
           type="button"
+          onClick={() => setActiveTab("SUPPLIES")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors ${
+            activeTab === "SUPPLIES"
+              ? "bg-slate-900 text-white"
+              : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          <Wrench className="h-4 w-4 text-indigo-500" />
+          Vật tư phụ & Công cụ (QR)
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab("OFFCUTS")}
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors ${
             activeTab === "OFFCUTS"
@@ -251,7 +315,9 @@ export default function InventoryPage() {
         </button>
       </div>
 
-      {activeTab === "OFFCUTS" ? (
+      {activeTab === "SUPPLIES" ? (
+        <SuppliesToolsTab />
+      ) : activeTab === "OFFCUTS" ? (
         <OffcutInventoryTab />
       ) : activeTab === "MAINTENANCE" ? (
         <MachineMaintenanceTab />
@@ -261,6 +327,7 @@ export default function InventoryPage() {
             <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-slate-500">
               <tr>
                 <th className="px-4 py-3">Mã tấm PET</th>
+                <th className="px-4 py-3">Vị trí Kệ / Mã Lô</th>
                 <th className="px-4 py-3">Tên màu / Mô tả</th>
                 <th className="px-4 py-3">Độ dày</th>
                 <th className="px-4 py-3 text-right">Tồn hiện tại</th>
@@ -268,7 +335,9 @@ export default function InventoryPage() {
                 <th className="px-4 py-3 text-right">Còn đủ cắt</th>
                 <th className="px-4 py-3 text-right">Gợi ý nhập AI</th>
                 <th className="px-4 py-3">Trạng thái</th>
-                {canModify && <th className="px-4 py-3 text-right">Thao tác</th>}
+                {(canModify || canEditLocation) && (
+                  <th className="px-4 py-3 text-right">Thao tác</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -282,6 +351,23 @@ export default function InventoryPage() {
                   >
                     <td className="px-4 py-3 font-extrabold text-slate-900">
                       {item.pet_code}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-col gap-1">
+                        <span
+                          className={`inline-flex items-center gap-1 text-xs font-bold ${
+                            item.rack_location ? "text-indigo-700" : "text-slate-400 italic"
+                          }`}
+                        >
+                          <MapPin className="h-3 w-3 shrink-0" />
+                          {item.rack_location || "Chưa gắn kệ"}
+                        </span>
+                        {item.batch_lot && (
+                          <span className="inline-block w-fit rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-mono font-bold text-slate-700">
+                            Lô: {item.batch_lot}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-slate-700">
                       {item.color_name || "—"}
@@ -322,25 +408,42 @@ export default function InventoryPage() {
                         </span>
                       )}
                     </td>
-                    {canModify && (
+                    {(canModify || canEditLocation) && (
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openAdjustItem(item, "IMPORT")}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            Nhập kho
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openAdjustItem(item, "MANUAL_ADJUST")}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                          >
-                            <ArrowDownUp className="h-3.5 w-3.5" />
-                            Điều chỉnh
-                          </button>
+                          {canEditLocation && (
+                            <button
+                              type="button"
+                              onClick={() => openLocationModal(item)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+                              title="Gắn vị trí kệ & mã lô hàng"
+                            >
+                              <MapPin className="h-3.5 w-3.5" />
+                              Kệ/Lô
+                            </button>
+                          )}
+                          {canModify && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openAdjustItem(item, "IMPORT")}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                Nhập kho
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openAdjustItem(item, "MANUAL_ADJUST")
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                              >
+                                <ArrowDownUp className="h-3.5 w-3.5" />
+                                Điều chỉnh
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     )}
@@ -585,6 +688,68 @@ export default function InventoryPage() {
               </div>
             </form>
           </div>
+      </Modal>
+
+      {/* Quick Modal: Rack Location & Batch Lot */}
+      <Modal
+        open={Boolean(locItem)}
+        onClose={() => setLocItem(null)}
+        ariaLabel="Cập nhật vị trí kệ và mã lô tấm PET"
+      >
+        {locItem && (
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden my-auto">
+            <div className="px-5 py-4 border-b border-slate-200 bg-slate-50">
+              <h3 className="text-base font-extrabold text-slate-900">
+                Vị trí Kệ & Mã Lô — {locItem.pet_code} ({locItem.thickness_mm}mm)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Giúp mọi người lấy đúng hàng trong 30 giây dù Thủ kho nghỉ phép & tránh trộn 2 lô lệch màu.
+              </p>
+            </div>
+            <form onSubmit={handleSaveLocation} className="p-5 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Vị trí Kệ trong xưởng (VD: Kệ A2 - Tầng 1)
+                </label>
+                <input
+                  type="text"
+                  value={locRack}
+                  onChange={(e) => setLocRack(e.target.value)}
+                  placeholder="VD: Kệ A2 - Tầng 1 (Gần cửa cuốn)"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Mã Lô nhập (Batch / Lot để so đồng màu)
+                </label>
+                <input
+                  type="text"
+                  value={locBatch}
+                  onChange={(e) => setLocBatch(e.target.value)}
+                  placeholder="VD: LOT-2612A"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-mono uppercase font-bold focus:border-slate-900 focus:outline-none"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setLocItem(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={locSaving}
+                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60"
+                >
+                  {locSaving ? "Đang lưu..." : "Lưu Vị trí Kệ / Lô"}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </Modal>
     </div>
   );

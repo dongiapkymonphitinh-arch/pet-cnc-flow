@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Eye,
+  MapPin,
   PackageCheck,
   Trash2,
   Truck,
@@ -64,11 +65,15 @@ export function WarehouseMobileView() {
     [orders]
   );
 
-  const getColorName = (petCode: string, thickness: number): string => {
+  const getInventoryMeta = (petCode: string, thickness: number) => {
     const item = inventory.find(
       (i) => i.pet_code === petCode && i.thickness_mm === thickness
     );
-    return item?.color_name || "";
+    return {
+      colorName: item?.color_name || "",
+      rackLocation: item?.rack_location || "",
+      batchLot: item?.batch_lot || "",
+    };
   };
 
   const handleSelectPhoto = (orderId: string, file: File | null) => {
@@ -192,7 +197,10 @@ export function WarehouseMobileView() {
       ) : (
         <div className="space-y-4">
           {pendingWarehouse.map((order) => {
-            const colorName = getColorName(order.pet_code, order.thickness_mm);
+            const { colorName, rackLocation, batchLot } = getInventoryMeta(
+              order.pet_code,
+              order.thickness_mm
+            );
             const previewUrl = photoPreviews[order.id];
             const isBusy = busyId === order.id;
             const isConfirming = confirmHandoverId === order.id;
@@ -239,6 +247,21 @@ export function WarehouseMobileView() {
                     {colorName && (
                       <div className="text-xs text-amber-300 font-semibold mt-0.5 truncate">
                         {colorName}
+                      </div>
+                    )}
+                    {(rackLocation || batchLot) && (
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                        {rackLocation && (
+                          <span className="inline-flex items-center gap-1 rounded-lg bg-amber-400/20 border border-amber-400/40 px-2 py-0.5 text-[11px] font-extrabold text-amber-200">
+                            <MapPin className="h-3 w-3 shrink-0" />
+                            {rackLocation}
+                          </span>
+                        )}
+                        {batchLot && (
+                          <span className="inline-flex items-center rounded-lg bg-white/10 px-2 py-0.5 text-[11px] font-mono font-bold text-slate-200">
+                            Lô: {batchLot}
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>

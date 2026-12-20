@@ -76,7 +76,76 @@ export interface WarehouseInventory {
   thickness_mm: number;
   stock_sheets: number;
   min_stock_sheets: number;
+  rack_location?: string;
+  batch_lot?: string;
+  rack_photo_url?: string | null;
   updated_at: string;
+}
+
+export interface QcPreCutData {
+  passed: boolean;
+  same_batch: boolean;
+  surface_clean: boolean;
+  thickness_grain_ok: boolean;
+  photo_url?: string | null;
+  ai_risk?: "OK" | "WARN" | "REJECT" | null;
+  ai_verdict?: string | null;
+  ai_findings?: string[];
+  note?: string | null;
+  checked_by?: string;
+  checked_role?: string;
+  checked_at?: string;
+}
+
+export interface QcPostCutData {
+  passed: boolean;
+  dimension_ok: boolean;
+  count_and_label_ok: boolean;
+  packed_qr_ok: boolean;
+  photo_url?: string | null;
+  note?: string | null;
+  checked_by?: string;
+  checked_role?: string;
+  checked_at?: string;
+}
+
+export type SupplyToolType = "TOOL" | "CONSUMABLE";
+export type SupplyToolStatus = "AVAILABLE" | "BORROWED" | "BROKEN" | "LOST";
+
+export interface WorkshopSupplyTool {
+  id: string;
+  item_code: string;
+  item_name: string;
+  item_type: SupplyToolType;
+  category: string;
+  rack_location: string;
+  unit: string;
+  stock_qty: number;
+  min_stock_qty: number;
+  unit_cost_vnd: number;
+  status: SupplyToolStatus;
+  borrowed_by_name: string | null;
+  borrowed_project: string | null;
+  borrowed_at: string | null;
+  expected_return_date: string | null;
+  note: string;
+  updated_at: string;
+  created_at: string;
+}
+
+export interface ToolSupplyLog {
+  id: string;
+  item_id: string | null;
+  item_code: string;
+  item_name: string;
+  action: "BORROW" | "RETURN" | "USE_CONSUMABLE" | "RESTOCK" | "REPORT_BROKEN";
+  qty: number;
+  actor_id: string | null;
+  actor_name: string;
+  borrower_name: string | null;
+  project_name: string | null;
+  note: string;
+  created_at: string;
 }
 
 export interface AuditLogEntry {
@@ -105,6 +174,8 @@ export interface ProductionOrder {
   defect_category: DefectCategory | null;
   defect_note: string | null;
   defect_photo_url?: string | null;
+  qc_pre_cut?: QcPreCutData | null;
+  qc_post_cut?: QcPostCutData | null;
 
   cad_link: string | null;
   notes: string | null;
