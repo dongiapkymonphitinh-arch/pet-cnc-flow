@@ -20,6 +20,8 @@ import { computeInventoryForecast } from "@/lib/ai/factoryAnalytics";
 import { OffcutInventoryTab } from "@/components/inventory/OffcutInventoryTab";
 import { MachineMaintenanceTab } from "@/components/inventory/MachineMaintenanceTab";
 import { SuppliesToolsTab } from "@/components/inventory/SuppliesToolsTab";
+import { WarehouseFloorMap } from "@/components/inventory/WarehouseFloorMap";
+import { RACK_PICKER_OPTIONS } from "@/lib/inventory/warehouseMapData";
 import { Modal } from "@/components/ui/Modal";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import {
@@ -42,7 +44,7 @@ export default function InventoryPage() {
     currentProfile.role === "ACCOUNTANT";
 
   const [activeTab, setActiveTab] = useState<
-    "STOCK" | "SUPPLIES" | "OFFCUTS" | "MAINTENANCE" | "LEDGER"
+    "STOCK" | "MAP" | "SUPPLIES" | "OFFCUTS" | "MAINTENANCE" | "LEDGER"
   >("STOCK");
   const [locItem, setLocItem] = useState<WarehouseInventory | null>(null);
   const [locRack, setLocRack] = useState("");
@@ -264,6 +266,19 @@ export default function InventoryPage() {
 
         <button
           type="button"
+          onClick={() => setActiveTab("MAP")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors ${
+            activeTab === "MAP"
+              ? "bg-slate-900 text-white shadow-sm"
+              : "bg-indigo-50/70 text-indigo-800 hover:bg-indigo-100/70"
+          }`}
+        >
+          <MapPin className="h-4 w-4" />
+          Sơ đồ Kho 2D (19/11)
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab("SUPPLIES")}
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors ${
             activeTab === "SUPPLIES"
@@ -315,7 +330,9 @@ export default function InventoryPage() {
         </button>
       </div>
 
-      {activeTab === "SUPPLIES" ? (
+      {activeTab === "MAP" ? (
+        <WarehouseFloorMap />
+      ) : activeTab === "SUPPLIES" ? (
         <SuppliesToolsTab />
       ) : activeTab === "OFFCUTS" ? (
         <OffcutInventoryTab />
@@ -708,14 +725,63 @@ export default function InventoryPage() {
             </div>
             <form onSubmit={handleSaveLocation} className="p-5 space-y-4">
               <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Chọn nhanh Kệ & Tầng theo Sơ đồ 19/11/2026
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      const zId = e.target.value;
+                      if (!zId) return;
+                      const z = RACK_PICKER_OPTIONS.find((x) => x.id === zId);
+                      if (!z) return;
+                      setLocRack(
+                        z.kind === "RACK_3TIER"
+                          ? `Kệ ${z.id} - Tầng H1`
+                          : z.label
+                      );
+                    }}
+                    className="rounded-xl border border-indigo-200 bg-indigo-50/50 px-2.5 py-2 text-xs font-bold text-indigo-950"
+                  >
+                    <option value="">-- Chọn Kệ trên sơ đồ --</option>
+                    {RACK_PICKER_OPTIONS.map((z) => (
+                      <option key={z.id} value={z.id}>
+                        {z.label} ({z.areaGroup})
+                      </option>
+                    ))}
+                  </select>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(["H1", "H2", "H3"] as const).map((tier) => (
+                      <button
+                        key={tier}
+                        type="button"
+                        onClick={() => {
+                          const base = locRack
+                            .replace(/\s*-\s*Tầng\s*H[123]/i, "")
+                            .trim();
+                          setLocRack(
+                            base ? `${base} - Tầng ${tier}` : `Tầng ${tier}`
+                          );
+                        }}
+                        className="rounded-xl border border-slate-200 bg-white hover:bg-slate-900 hover:text-white text-xs font-extrabold transition-colors"
+                      >
+                        {tier}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Vị trí Kệ trong xưởng (VD: Kệ A2 - Tầng 1)
+                  Vị trí Kệ trong xưởng (VD: Kệ C2 - Tầng H1)
                 </label>
                 <input
                   type="text"
                   value={locRack}
                   onChange={(e) => setLocRack(e.target.value)}
-                  placeholder="VD: Kệ A2 - Tầng 1 (Gần cửa cuốn)"
+                  placeholder="VD: Kệ C2 - Tầng H1"
                   className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold focus:border-slate-900 focus:outline-none"
                 />
               </div>

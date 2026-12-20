@@ -5,25 +5,39 @@
 @layer base {
   html {
     -webkit-tap-highlight-color: transparent;
+    scroll-behavior: smooth;
   }
   body {
-    @apply bg-[#F9FAFB] text-slate-900 antialiased selection:bg-slate-900 selection:text-white;
+    @apply bg-[#F7F8FA] text-slate-900 antialiased selection:bg-slate-900 selection:text-white;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    @apply transition-colors duration-150;
   }
 }
 
 /* Nút thao tác lớn cho Thủ kho & Thợ CNC trên màn hình cảm ứng */
 .touch-btn {
-  @apply min-h-[48px] active:scale-[0.98] transition-all duration-150;
+  @apply min-h-[48px] active:scale-[0.985] transition-all duration-150;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
+/* Card chuẩn Apple/Linear: viền mảnh, bóng rất nhẹ, nổi rõ khi hover */
+.cvn-surface {
+  @apply rounded-2xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)];
+}
+
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: translateY(3px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -31,8 +45,23 @@
   }
 }
 
+@keyframes scaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 .animate-fade-in {
-  animation: fadeIn 0.18s ease-out both;
+  animation: fadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-scale-in {
+  animation: scaleIn 0.16s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* Scrollbar siêu mảnh kiểu Linear/Apple */
@@ -46,12 +75,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.32);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.6);
+  background: rgba(100, 116, 139, 0.55);
 }
 
 @page {
