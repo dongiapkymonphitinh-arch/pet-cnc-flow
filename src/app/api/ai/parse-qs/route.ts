@@ -66,7 +66,15 @@ function fallbackParseQs(text: string): ParsedQsOutput {
   );
   const petCode = normPet.petCode;
   const thick = normPet.thicknessMm;
-  const sheets = calcSheetsFromArea(area, 15, STANDARD_PET_SHEET_AREA_M2);
+  const isCurved = /cong|uốn|hạt đậu|viền\s*27|viền\s*18/i.test(clean);
+  const wastePct = isCurved ? 20 : 15;
+  const sheets = calcSheetsFromArea(area, wastePct, STANDARD_PET_SHEET_AREA_M2);
+  const sheetCost = thick >= 12 ? 650000 : 500000;
+  // Công thức Sếp chốt: Giá bán chưa VAT = Tổng chi phí ÷ 0,6 (lãi gộp 40%), làm tròn 5.000đ
+  const sheetSell = Math.round(sheetCost / 0.6 / 5000) * 5000;
+  const isPatternCnc = /hoa văn|xương cá|ron\s*v|rãnh\s*u|bản đồ|chỉ nổi|vát/i.test(clean);
+  const cncCost = isPatternCnc ? 320000 : 150000;
+  const cncSell = Math.round(cncCost / 0.6 / 5000) * 5000;
 
   return {
     project_name: clean.split(/\r?\n/)[0]?.slice(0, 80) || "Dự án tiêu âm mới",
@@ -75,7 +83,7 @@ function fallbackParseQs(text: string): ParsedQsOutput {
     site_address: "",
     contract_code: "",
     notes: clean,
-    ai_summary: `Tự động quy đổi ${area}m² tấm ${petCode} (${thick}mm, +15% hao hụt chuẩn CVN) thành ${sheets} tấm chuẩn 1200×2400mm.`,
+    ai_summary: `Tự động quy đổi ${area}m² tấm ${petCode} (${thick}mm, +${wastePct}% hao hụt chuẩn CVN) thành ${sheets} tấm chuẩn 1200×2400mm (đơn giá áp công thức ÷ 0,6 biên 40%).`,
     items: [
       {
         item_name: `Tấm tiêu âm PET ${petCode} dày ${thick}mm`,
@@ -84,16 +92,18 @@ function fallbackParseQs(text: string): ParsedQsOutput {
         color_name: "",
         thickness_mm: thick,
         area_m2: area,
-        waste_pct: 15,
+        waste_pct: wastePct,
         estimated_sheets: sheets,
         unit: "tấm",
         quantity: sheets,
-        unit_cost: 500000,
-        unit_price: 850000,
+        unit_cost: sheetCost,
+        unit_price: sheetSell,
         note: "Khổ chuẩn 2440x1220mm (vùng xếp hữu dụng 2400x1200mm = 2.88m²/tấm)",
       },
       {
-        item_name: "Gia công cắt CNC tạo hình / vát cạnh",
+        item_name: isPatternCnc
+          ? "Gia công cắt CNC hoa văn / rãnh V chuẩn CVN"
+          : "Gia công cắt CNC tạo hình / vát cạnh",
         category: "CNC_SERVICE",
         pet_code: "",
         color_name: "",
@@ -103,9 +113,11 @@ function fallbackParseQs(text: string): ParsedQsOutput {
         estimated_sheets: 0,
         unit: "tấm",
         quantity: sheets,
-        unit_cost: 150000,
-        unit_price: 255000,
-        note: "",
+        unit_cost: cncCost,
+        unit_price: cncSell,
+        note: isPatternCnc
+          ? "Đơn giá CNC hoa văn theo tấm (300k–350k/tấm vốn, đã gồm khấu hao máy)"
+          : "",
       },
     ],
   };
@@ -186,11 +198,12 @@ ${cvnQsBrain}
 
 Quy tắc tính toán:
 - Với hạng mục category = "PET_PANEL":
-  - Nếu khách cho diện tích m² (area_m2), mặc định waste_pct = 15 (%) và tính estimated_sheets = CEIL(area_m2 * (1 + waste_pct/100) / 2.88).
+  - Nếu khách cho diện tích m² (area_m2), mặc định waste_pct = 15 (%) cho tấm phẳng hoặc 20 (%) cho viền cong/nhiều mối nối, và tính estimated_sheets = CEIL(area_m2 * (1 + waste_pct/100) / 2.88).
   - Nếu khách đã cho sẵn số tấm (VD: 15 tấm), đặt estimated_sheets = 15, area_m2 = ROUND(15 * 2.88, 2).
   - Đặt unit = "tấm", quantity = estimated_sheets.
-  - Nếu không ghi giá, gợi ý giá tham khảo chuẩn CVN (vốn ~500000 / bán ~850000 cho 9mm; vốn ~650000 / bán ~1100000 cho 12mm).
-- Nếu có yêu cầu cắt CNC, vát cạnh, lắp đặt, keo dán: tách thêm dòng "CNC_SERVICE", "INSTALLATION", "ACCESSORY" tương ứng.
+  - Nếu không ghi giá, áp công thức Sếp chốt (Tổng chi phí ÷ 0,6 = lãi gộp 40%): PET 9mm vốn 500.000 / bán ~835.000–850.000 đ/tấm; PET 12mm vốn 650.000 / bán ~1.085.000–1.100.000 đ/tấm.
+- Với hạng mục CNC_SERVICE: nếu có hoa văn / xương cá / rãnh V / rãnh U, dùng vốn 300.000–350.000 đ/tấm và bán ~500.000–585.000 đ/tấm (tính theo tấm, không tính theo mét dao); cắt thẳng đơn giản dùng vốn ~150.000 / bán ~250.000 đ/tấm.
+- Nếu có yêu cầu lắp đặt (công chuẩn 700.000 đ/ngày, năng suất vách phẳng/rãnh U = 10 m²/ngày), keo dán hoặc vận chuyển (đơn ≤ 20m² hoặc ngoại tỉnh TP.HCM): tách thêm dòng "INSTALLATION", "ACCESSORY", "OTHER" tương ứng.
 
 Trả về JSON hợp lệ theo schema (không kèm markdown):
 {

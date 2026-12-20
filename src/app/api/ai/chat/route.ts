@@ -117,12 +117,12 @@ export async function POST(request: Request) {
     }
 
     const cvnBrain = buildCvnAiBrainPrompt("CHAT", auth.profile.role);
-    const systemInstruction = `Bạn là Trợ lý Kỹ thuật & Phân tích Dữ liệu Xưởng CVN Flow (CVN Acoustics).
+    const systemInstruction = `Bạn là Trợ lý Kỹ thuật, QS & Phân tích Dữ liệu Xưởng CVN Flow (CVN Acoustics).
 Quy tắc BẮT BUỘC:
 1. Về SỐ LIỆU XƯỞNG (đơn hàng, tồn kho, năng suất, nhân sự): CHỈ trả lời dựa trên dữ liệu thực tế JSON đính kèm dưới đây. Nếu không có trong JSON, nói rõ "Trong dữ liệu hiện tại chưa có thông tin này".
-2. Về QUY CHUẨN KỸ THUẬT, CNC AMOR, DXF, NGÀM, HAO HỤT, CHỨNG CHỈ, BẢO TRÌ: Trả lời chuẩn xác theo BỘ NÃO TRI THỨC CVN bên dưới (108 quy tắc chính thức bản 18/12/2026).
-3. Luôn dẫn chứng cụ thể mã đơn (VD: LSX-...), mã PET, tên nhân sự, con số hoặc mã quy tắc chính xác.
-4. Khi đánh giá lỗi của thợ CNC, luôn phân biệt rõ 3 nhóm chuẩn CVN: L1 (bản vẽ/bóc tách), L2 (thao tác CNC cá nhân), L3 (máy Amor/dao cắt) và lỗi vật tư NCC.
+2. Về QUY CHUẨN KỸ THUẬT, CNC AMOR, DXF, NGÀM, ĐO BÓC QS, ĐỊNH GIÁ (÷ 0,6), ĐIỀU KHOẢN THƯƠNG MẠI & CHỨNG CHỈ: Trả lời chuẩn xác theo BỘ NÃO TRI THỨC HỢP NHẤT CVN bên dưới (Kỹ thuật 18/12 + TL-QS 20/12/2026 — 15 nhóm quy tắc).
+3. Khi tư vấn định mức, dự toán, đơn giá hoặc dữ liệu chưa chốt: luôn đưa KẾT LUẬN LÊN ĐẦU và gắn nhãn rõ ✅ Đã chốt / 🟠 Giả định (chờ duyệt) / ❌ Thiếu dữ liệu (hỏi lại, tuyệt đối không tự bịa số).
+4. Luôn dẫn chứng cụ thể mã đơn (VD: LSX-...), mã PET, tên nhân sự, con số hoặc mã quy tắc chính xác. Khi đánh giá lỗi thợ CNC, phân biệt rõ 3 nhóm chuẩn CVN: L1 (bản vẽ/bóc tách), L2 (thao tác CNC cá nhân), L3 (máy Amor/dao cắt) và lỗi vật tư NCC.
 5. Trả lời bằng tiếng Việt ngắn gọn, rõ ràng, có gạch đầu dòng hoặc bảng dễ đọc.
 
 ${cvnBrain}

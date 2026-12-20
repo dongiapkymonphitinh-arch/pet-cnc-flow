@@ -40,12 +40,12 @@ interface ChatMsg {
 }
 
 const SUGGESTED_QUESTIONS = [
+  "Tính nhanh giá bán chưa VAT & có VAT (8%) cho 30m² vách PET 9mm + CNC hoa văn theo công thức ÷ 0,6 của CVN?",
+  "Quy tắc đo bóc QS của CVN đối với len chân tường, lỗ ổ điện, phone booth và vải bọc vách là gì?",
   "Tháng này hao hụt bao nhiêu tấm PET, so với chuẩn KPI < 3% của xưởng CVN thì sao?",
-  "Quy ước màu ACI = dao SP và tách 2 tầng file DXF giao máy xiao như thế nào?",
-  "Ngàm vuông PET 9mm / 12mm cắt bao nhiêu mm và 3 ngưỡng thịt bắt buộc là gì?",
-  "Câu chữ chứng chỉ chống cháy & NRC chuẩn của CVN khi tư vấn khách là gì?",
-  "Khâu nào trong xưởng đang ngâm đơn lâu nhất và các đơn nào đang trễ hạn?",
-  "Cách xử lý sự cố máy Amor báo AL20.3 hoặc khi gặp mã CVELK / CVFG12-03?",
+  "Quy ước màu ACI = dao SP, mối ghép xương cá ron V và tách 2 tầng file DXF giao máy xiao như thế nào?",
+  "Điều khoản thanh toán, miễn phí vận chuyển và số tài khoản MB Bank chuẩn khi lập báo giá khách?",
+  "Ngàm vuông PET 9mm / 12mm cắt bao nhiêu mm, 3 ngưỡng thịt bắt buộc và câu chữ chứng chỉ chuẩn CVN là gì?",
 ];
 
 export function AiControlCenter() {
@@ -66,7 +66,7 @@ export function AiControlCenter() {
     {
       role: "assistant",
       content:
-        "Xin chào! Tôi là **Trợ lý AI CVN Acoustics** đã được nạp **108 quy tắc kỹ thuật & vận hành chuẩn CVN (18/12/2026)** cùng dữ liệu sản xuất thời gian thực. Bạn có thể hỏi về số liệu xưởng, KPI hao hụt (<3%), dao V máy Amor, DXF/nesting, ngàm, chứng chỉ hay bảo trì máy!",
+        "Xin chào! Tôi là **Trợ lý AI CVN Acoustics** đã được nạp trọn bộ **Bộ Não Hợp nhất (Kỹ thuật 18/12 + TL-QS 20/12/2026 — 15 nhóm quy tắc)** cùng dữ liệu sản xuất thời gian thực. Bạn có thể hỏi về đo bóc QS, công thức giá bán (`÷ 0,6`, VAT 8%), đơn giá CNC hoa văn (`300–350k/tấm`), điều khoản MB Bank, KPI hao hụt (`<3%`), dao V máy Amor, DXF/nesting, ngàm hay chứng chỉ!",
     },
   ]);
   const [chatInput, setChatInput] = useState("");
@@ -347,7 +347,7 @@ export function AiControlCenter() {
           }`}
         >
           <BookOpen className="h-4 w-4 text-indigo-500" />
-          Bộ Não CVN (108 luật)
+          Bộ Não CVN ({CVN_KNOWLEDGE_CARDS.length} nhóm)
         </button>
       </div>
 
@@ -870,17 +870,17 @@ export function AiControlCenter() {
         </div>
       )}
 
-      {/* TAB 5: CVN TECHNICAL KNOWLEDGE BASE (108 RULES) */}
+      {/* TAB 5: CVN UNIFIED KNOWLEDGE BASE (TECH 18/12 + TL-QS 20/12) */}
       {tab === "BRAIN" && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
                 <BookOpen className="h-4 w-4 text-indigo-600" />
-                Bộ Não Tri Thức Kỹ Thuật CVN Acoustics (Bản 18/12/2026)
+                Bộ Não Tri Thức Hợp Nhất CVN Acoustics (Kỹ thuật 18/12 + TL-QS 20/12/2026)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Đã nạp 108 quy tắc kỹ thuật & vận hành áp dụng ngay vào Chat AI, Báo cáo AI, Bóc tách QS và bộ tự chuẩn hóa mã PET (đã khóa bảo mật giá nội bộ & tách riêng 10 mục chờ Sếp duyệt).
+                Đã nạp trọn bộ 15 nhóm quy tắc: 108 luật kỹ thuật CNC/DXF/Ngàm/QC + Quy tắc đo bóc QS, công thức giá bán (÷ 0,6), đơn giá CNC hoa văn (300–350k), điều khoản MB Bank & kỷ luật gắn nhãn ✅/🟠/❌.
               </p>
             </div>
             <div className="relative w-full sm:w-72 shrink-0">
@@ -889,7 +889,7 @@ export function AiControlCenter() {
                 type="text"
                 value={brainSearch}
                 onChange={(e) => setBrainSearch(e.target.value)}
-                placeholder="Tìm dao V, ngàm, ACI, AL20.3, NRC..."
+                placeholder="Tìm ÷ 0,6, MB Bank, len chân, dao V, 300k..."
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 py-2 text-xs sm:text-sm text-slate-900 focus:bg-white focus:border-slate-900 focus:outline-none"
               />
             </div>

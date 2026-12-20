@@ -13,6 +13,7 @@ import {
   type QsBoqItem,
   type QsProject,
 } from "@/lib/types";
+import { CVN_COMMERCIAL_TERMS } from "@/lib/ai/cvnKnowledgeBase";
 
 interface QsPrintableQuoteModalProps {
   project: QsProject;
@@ -265,11 +266,54 @@ export function QsPrintableQuoteModal({
           {project.notes && (
             <div className="print-keep-together rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-700">
               <span className="font-bold text-slate-900">
-                Ghi chú & Điều khoản:{" "}
+                Ghi chú riêng cho dự án:{" "}
               </span>
               {project.notes}
             </div>
           )}
+
+          {/* Official CVN Commercial & Payment Terms (Verified 13/11/2026) */}
+          <div className="print-keep-together grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-[11px] leading-relaxed text-slate-700">
+            <div className="space-y-1">
+              <div className="font-extrabold uppercase text-slate-900 tracking-wide">
+                Điều khoản thương mại & Bảo hành
+              </div>
+              <div>
+                • <strong>Hiệu lực báo giá:</strong> {CVN_COMMERCIAL_TERMS.quoteValidityDays} ngày kể từ ngày lập.
+              </div>
+              <div>
+                • <strong>Vận chuyển:</strong> {CVN_COMMERCIAL_TERMS.freeShippingText}
+              </div>
+              <div>
+                • <strong>Bảo hành:</strong> {CVN_COMMERCIAL_TERMS.warrantyMonths} tháng (phản hồi kỹ thuật trong {CVN_COMMERCIAL_TERMS.warrantyResponseHours} giờ).
+              </div>
+              <div>
+                • <strong>Lưu ý:</strong> {CVN_COMMERCIAL_TERMS.cancellationPolicy}
+              </div>
+            </div>
+
+            <div className="space-y-1 sm:border-l sm:border-slate-200 sm:pl-4">
+              <div className="font-extrabold uppercase text-slate-900 tracking-wide">
+                Thanh toán & Tài khoản thụ hưởng
+              </div>
+              <div>• {CVN_COMMERCIAL_TERMS.paymentMaterialOnly}</div>
+              <div>• {CVN_COMMERCIAL_TERMS.paymentSupplyInstall}</div>
+              <div className="mt-1.5 rounded-lg bg-white border border-slate-200 px-2.5 py-2 text-slate-900">
+                <div>
+                  <strong>Chủ TK:</strong> {CVN_COMMERCIAL_TERMS.bankOwner}
+                </div>
+                <div>
+                  <strong>Số TK:</strong>{" "}
+                  <span className="font-black tracking-wide">
+                    {CVN_COMMERCIAL_TERMS.bankAccount}
+                  </span>
+                </div>
+                <div>
+                  <strong>Ngân hàng:</strong> {CVN_COMMERCIAL_TERMS.bankName}
+                </div>
+              </div>
+            </div>
+          </div>
 
           {/* Signatures */}
           <div className="print-keep-together grid grid-cols-2 gap-8 pt-6 text-center text-xs">
