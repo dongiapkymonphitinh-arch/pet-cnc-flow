@@ -67,8 +67,11 @@ export function AiControlCenter() {
     fastModel: string;
     deepModel: string;
     groqReady: boolean;
+    openrouterReady: boolean;
+    xaiReady: boolean;
     freeDualReady: boolean;
   } | null>(null);
+  const [showFreeAiGuide, setShowFreeAiGuide] = useState(false);
 
   useEffect(() => {
     fetch("/api/ai/status")
@@ -446,15 +449,70 @@ export function AiControlCenter() {
                   aiStatus?.geminiReady ? "bg-emerald-500" : "bg-slate-300"
                 }`}
               />
-              2 Động cơ Gemini sẵn sàng (0đ)
+              Gemini (0đ)
             </span>
             {aiStatus?.groqReady && (
               <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 border bg-indigo-50 text-indigo-700 border-indigo-200">
                 <span className="h-1.5 w-1.5 rounded-full bg-indigo-600" />
-                Groq Llama 70B (0đ)
+                Groq Qwen 3.8 (0đ)
               </span>
             )}
+            {aiStatus?.openrouterReady && (
+              <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 border bg-sky-50 text-sky-700 border-sky-200">
+                <span className="h-1.5 w-1.5 rounded-full bg-sky-600" />
+                OpenRouter Free (0đ)
+              </span>
+            )}
+            {aiStatus?.xaiReady && (
+              <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 border bg-amber-50 text-amber-800 border-amber-200">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-600" />
+                xAI Grok
+              </span>
+            )}
+            {aiStatus &&
+              !aiStatus.groqReady &&
+              !aiStatus.openrouterReady &&
+              !aiStatus.xaiReady && (
+                <button
+                  type="button"
+                  onClick={() => setShowFreeAiGuide((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 border border-dashed border-indigo-300 bg-indigo-50/50 text-indigo-700 hover:bg-indigo-50 transition-colors"
+                >
+                  + Bật AI 0đ khác hãng (Groq / OpenRouter)
+                </button>
+              )}
           </div>
+        </div>
+      )}
+
+      {(tab === "REPORT" || tab === "CHAT") && showFreeAiGuide && (
+        <div className="no-print rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 text-xs text-slate-700 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-extrabold text-indigo-950">
+              Hướng dẫn gắn thêm AI thứ 2 hoàn toàn miễn phí (0đ — không cần thẻ) để Kiểm toán chéo khác hãng
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowFreeAiGuide(false)}
+              className="text-[11px] font-bold text-indigo-700 hover:underline"
+            >
+              Đóng
+            </button>
+          </div>
+          <p className="text-slate-600">
+            <strong>Lưu ý về xAI Grok:</strong> API của <strong>Grok (xAI)</strong> hiện <strong>không có gói miễn phí</strong> (tính phí ngay từ token đầu tiên). Thay vào đó, hệ thống hỗ trợ 2 nền tảng API <strong>miễn phí 100%</strong> là <strong>Groq</strong> (chữ <code>q</code>, chạy Llama 3.3 70B siêu nhanh) và <strong>OpenRouter Free</strong>:
+          </p>
+          <ul className="list-disc pl-5 space-y-1 text-slate-700">
+            <li>
+              <strong>Cách 1 (Khuyên dùng — Groq Free):</strong> Đăng nhập <code>console.groq.com/keys</code> (miễn phí bằng Gmail) → tạo API Key → dán vào biến môi trường <code>GROQ_API_KEY</code> (trong <code>.env.local</code> và Vercel).
+            </li>
+            <li>
+              <strong>Cách 2 (OpenRouter Free):</strong> Đăng nhập <code>openrouter.ai/keys</code> → tạo API Key → dán vào <code>OPENROUTER_API_KEY</code> (tự định tuyến các model <code>openrouter/free</code> 0đ).
+            </li>
+            <li>
+              <strong>Hoặc nếu đã nạp tiền xAI Grok:</strong> Dán key vào <code>XAI_API_KEY</code> là hệ thống tự nhận ngay.
+            </li>
+          </ul>
         </div>
       )}
 

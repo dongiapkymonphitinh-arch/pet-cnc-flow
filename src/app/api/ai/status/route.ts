@@ -5,6 +5,8 @@ import {
   getDeepGeminiModel,
   getFastGeminiModel,
   isGroqConfigured,
+  isOpenRouterConfigured,
+  isXaiConfigured,
 } from "@/lib/ai/multiAi";
 
 export async function GET() {
@@ -16,6 +18,8 @@ export async function GET() {
 
   const geminiReady = isGeminiConfigured();
   const groqReady = isGroqConfigured();
+  const openrouterReady = isOpenRouterConfigured();
+  const xaiReady = isXaiConfigured();
 
   return NextResponse.json({
     ok: true,
@@ -23,6 +27,8 @@ export async function GET() {
     fastModel: getFastGeminiModel(),
     deepModel: getDeepGeminiModel(),
     groqReady,
-    freeDualReady: geminiReady,
+    openrouterReady,
+    xaiReady,
+    freeDualReady: geminiReady || groqReady || openrouterReady,
   });
 }

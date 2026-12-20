@@ -7,19 +7,28 @@ import {
   CheckCircle2,
   MapPin,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import {
+  CVN_MAP_IMAGE,
+  CVN_MAP_VIEWBOX,
   CVN_WAREHOUSE_ZONES,
+  GENERATED_RACKS,
+  GENERATED_ZONES,
   matchZoneIdFromLocation,
   type WarehouseMapZone,
 } from "@/lib/inventory/warehouseMapData";
 import type { WarehouseInventory } from "@/lib/types";
+
+type TierKey = "H1" | "H2" | "H3";
 
 export function WarehouseFloorMap() {
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
@@ -32,12 +41,15 @@ export function WarehouseFloorMap() {
 
   const [search, setSearch] = useState("");
   const [selectedZoneId, setSelectedZoneId] = useState<string>("C1");
+  const [selectedTier, setSelectedTier] = useState<TierKey | "ALL">("ALL");
   const [assignPetId, setAssignPetId] = useState<string>("");
-  const [assignTier, setAssignTier] = useState<string>("H1");
+  const [assignTier, setAssignTier] = useState<TierKey>("H1");
   const [assignBatch, setAssignBatch] = useState<string>("");
   const [saving, setSaving] = useState(false);
+  const [zoom, setZoom] = useState<number>(1);
+  const [showRackBadges, setShowRackBadges] = useState<boolean>(true);
 
-  // Map inventory items onto exact CVN CAD zones
+  // Map inventory items onto exact CVN CAD zones & individual tier cells
   const zoneInventoryMap = useMemo(() => {
     const map: Record<
       string,
@@ -55,49 +67,87 @@ export function WarehouseFloorMap() {
 
   const unassignedItems = useMemo(
     () =>
-      inventory.filter((item) => !matchZoneIdFromLocation(item.rack_location).zoneId),
+      inventory.filter(
+        (item) => !matchZoneIdFromLocation(item.rack_location).zoneId
+      ),
     [inventory]
   );
 
-  // Search matching zones (by PET code, color, batch, or zone name)
-  const matchedZoneIds = useMemo(() => {
+  // Search matching zones & exact tier cells (by PET code, color, batch, or zone name)
+  const { matchedZoneIds, matchedCellKeys } = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return new Set<string>();
-    const set = new Set<string>();
+    const zSet = new Set<string>();
+    const cSet = new Set<string>();
+    if (!q) return { matchedZoneIds: zSet, matchedCellKeys: cSet };
+
     for (const z of CVN_WAREHOUSE_ZONES) {
       if (
         z.id.toLowerCase().includes(q) ||
         z.label.toLowerCase().includes(q) ||
         z.shortLabel.toLowerCase().includes(q)
       ) {
-        set.add(z.id);
+        zSet.add(z.id);
+        if (z.cells) {
+          for (const c of z.cells) cSet.add(`${z.id}:${c.tier}`);
+        }
       }
     }
+
     for (const [zId, entries] of Object.entries(zoneInventoryMap)) {
-      if (
-        entries.some(
-          (e) =>
-            e.item.pet_code.toLowerCase().includes(q) ||
-            e.item.color_name.toLowerCase().includes(q) ||
-            (e.item.batch_lot || "").toLowerCase().includes(q)
-        )
-      ) {
-        set.add(zId);
+      for (const e of entries) {
+        const hit =
+          e.item.pet_code.toLowerCase().includes(q) ||
+          e.item.color_name.toLowerCase().includes(q) ||
+          (e.item.batch_lot || "").toLowerCase().includes(q);
+        if (hit) {
+          zSet.add(zId);
+          if (e.tier && ["H1", "H2", "H3"].includes(e.tier)) {
+            cSet.add(`${zId}:${e.tier}`);
+          } else {
+            // Item assigned to rack without explicit tier -> highlight all 3 tiers
+            cSet.add(`${zId}:H1`);
+            cSet.add(`${zId}:H2`);
+            cSet.add(`${zId}:H3`);
+          }
+        }
       }
     }
-    return set;
+
+    return { matchedZoneIds: zSet, matchedCellKeys: cSet };
   }, [search, zoneInventoryMap]);
 
   const selectedZone: WarehouseMapZone =
     CVN_WAREHOUSE_ZONES.find((z) => z.id === selectedZoneId) ??
     CVN_WAREHOUSE_ZONES[0];
 
-  const selectedEntries = zoneInventoryMap[selectedZone.id] ?? [];
+  const allSelectedEntries = zoneInventoryMap[selectedZone.id] ?? [];
+  const filteredSelectedEntries = useMemo(() => {
+    if (selectedZone.kind !== "RACK_3TIER" || selectedTier === "ALL") {
+      return allSelectedEntries;
+    }
+    return allSelectedEntries.filter(
+      (e) => e.tier === selectedTier || !e.tier
+    );
+  }, [allSelectedEntries, selectedZone.kind, selectedTier]);
+
+  const handleSelectCell = (rackId: string, tier: TierKey) => {
+    setSelectedZoneId(rackId);
+    setSelectedTier(tier);
+    setAssignTier(tier);
+  };
+
+  const handleSelectZone = (zoneId: string) => {
+    setSelectedZoneId(zoneId);
+    setSelectedTier("ALL");
+  };
 
   const handleAssignToSelectedZone = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!assignPetId) {
-      showToast({ type: "warning", title: "Chọn 1 mã tấm PET để gắn vào kệ này" });
+      showToast({
+        type: "warning",
+        title: "Chọn 1 mã tấm PET để gắn vào vị trí này",
+      });
       return;
     }
     setSaving(true);
@@ -111,7 +161,8 @@ export function WarehouseFloorMap() {
       const { error } = await supabase.rpc("update_pet_location", {
         p_inventory_id: assignPetId,
         p_rack_location: locLabel,
-        p_batch_lot: assignBatch.trim().toUpperCase() || targetItem?.batch_lot || "",
+        p_batch_lot:
+          assignBatch.trim().toUpperCase() || targetItem?.batch_lot || "",
         p_rack_photo_url: null,
       });
       if (error) throw error;
@@ -119,7 +170,8 @@ export function WarehouseFloorMap() {
       showToast({
         type: "success",
         title: `Đã xếp ${targetItem?.pet_code || "tấm PET"} vào ${locLabel}`,
-        description: "Thủ kho & CNC giờ nhìn thấy ngay vị trí này trên điện thoại!",
+        description:
+          "Thủ kho & CNC giờ nhìn thấy ngay vị trí này trên bản vẽ CAD & điện thoại!",
       });
       setAssignPetId("");
       setAssignBatch("");
@@ -138,52 +190,8 @@ export function WarehouseFloorMap() {
     }
   };
 
-  const getZoneColors = (z: WarehouseMapZone) => {
-    const entries = zoneInventoryMap[z.id] ?? [];
-    const isSelected = z.id === selectedZone.id;
-    const isMatched = matchedZoneIds.has(z.id);
-    const hasLow = entries.some(
-      (e) => e.item.stock_sheets <= e.item.min_stock_sheets
-    );
-
-    if (isMatched) {
-      return {
-        fill: "#fef08a",
-        stroke: "#ca8a04",
-        strokeWidth: 2.8,
-        text: "#713f12",
-      };
-    }
-    if (isSelected) {
-      return {
-        fill: "#e0e7ff",
-        stroke: "#4338ca",
-        strokeWidth: 2.5,
-        text: "#1e1b4b",
-      };
-    }
-    if (z.kind === "RACK_3TIER" || z.kind === "MEZZANINE") {
-      if (hasLow) {
-        return { fill: "#ffe4e6", stroke: "#e11d48", strokeWidth: 1.5, text: "#881337" };
-      }
-      if (entries.length > 0) {
-        return { fill: "#dbeafe", stroke: "#2563eb", strokeWidth: 1.5, text: "#1e3a8a" };
-      }
-      return { fill: "#ffffff", stroke: "#94a3b8", strokeWidth: 1.1, text: "#475569" };
-    }
-    if (z.kind === "OFFCUT_ZONE") {
-      return { fill: "#fef3c7", stroke: "#d97706", strokeWidth: 1.2, text: "#92400e" };
-    }
-    if (z.kind === "TOOL_ROOM") {
-      return { fill: "#ede9fe", stroke: "#7c3aed", strokeWidth: 1.3, text: "#4c1d95" };
-    }
-    if (z.kind === "MACHINE") {
-      return { fill: "#e2e8f0", stroke: "#475569", strokeWidth: 1.2, text: "#0f172a" };
-    }
-    return { fill: "#f8fafc", stroke: "#cbd5e1", strokeWidth: 1.1, text: "#64748b" };
-  };
-
   const assignedCount = inventory.length - unassignedItems.length;
+  const totalCells = GENERATED_RACKS.reduce((s, r) => s + r.cells.length, 0);
 
   return (
     <div className="space-y-4">
@@ -193,10 +201,10 @@ export function WarehouseFloorMap() {
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
               <MapPin className="h-3.5 w-3.5" />
-              Bản đồ Kho 2D Thực Tế CVN (Cập nhật từ bản vẽ 19/11/2026)
+              Bản vẽ CAD Gốc 100% — Sơ đồ Kho CVN (19/11/2026) • {GENERATED_RACKS.length} kệ / {totalCells} ô tầng
             </div>
             <h2 className="text-base sm:text-lg font-extrabold text-slate-900 mt-1">
-              Tìm mã PET là sáng đèn đúng Kệ & Tầng (H1 / H2 / H3)
+              Tìm mã PET là sáng đèn chính xác từng ô tầng H1 / H2 / H3 trên bản vẽ thật
             </h2>
           </div>
 
@@ -206,7 +214,7 @@ export function WarehouseFloorMap() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Gõ mã PET (VD: BS010, CVBP01) hoặc Kệ C2..."
+              placeholder="Gõ mã PET (VD: BS010, CVBP01) hoặc Kệ C2, I4..."
               className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-8 py-2.5 text-xs sm:text-sm font-semibold text-slate-900 focus:bg-white focus:border-slate-900 focus:outline-none transition-colors"
             />
             {search && (
@@ -221,313 +229,207 @@ export function WarehouseFloorMap() {
           </div>
         </div>
 
-        {/* Legend & Stats */}
+        {/* Legend, Zoom & Stats */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px]">
           <div className="flex flex-wrap items-center gap-3 text-slate-600 font-semibold">
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-3 w-3 rounded bg-blue-100 border border-blue-600" />
-              Kệ đang có PET ({assignedCount}/{inventory.length} mã đã gắn)
+              <span className="h-3 w-3 rounded bg-blue-500/30 border border-blue-600" />
+              Ô đang có PET ({assignedCount}/{inventory.length} mã đã gắn)
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-3 w-3 rounded bg-rose-100 border border-rose-600" />
+              <span className="h-3 w-3 rounded bg-rose-500/35 border border-rose-600" />
               Sắp hết hàng
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-3 w-3 rounded bg-amber-100 border border-amber-600" />
+              <span className="h-3 w-3 rounded bg-amber-400/35 border border-amber-600" />
               Khu Hàng Lẻ / Phôi dư
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-3 w-3 rounded bg-violet-100 border border-violet-600" />
-              Kho kín (Công cụ / VT phụ)
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-3 w-3 rounded bg-yellow-200 border-2 border-yellow-600" />
+              <span className="h-3 w-3 rounded bg-yellow-300/75 border-2 border-yellow-600" />
               Đang tìm thấy
             </span>
           </div>
 
-          {unassignedItems.length > 0 && (
-            <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 font-bold text-amber-800">
-              Còn {unassignedItems.length} mã PET chưa gắn lên sơ đồ
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {unassignedItems.length > 0 && (
+              <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 font-bold text-amber-800">
+                Còn {unassignedItems.length} mã chưa gắn kệ
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowRackBadges((v) => !v)}
+              className={`rounded-lg border px-2 py-1 font-bold transition-colors ${
+                showRackBadges
+                  ? "border-slate-900 bg-slate-900 text-white"
+                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+              title="Hiện / Ẩn nhãn mã kệ A1..J3"
+            >
+              Nhãn kệ
+            </button>
+            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
+                disabled={zoom <= 1}
+                className="p-1 text-slate-600 hover:text-slate-900 disabled:opacity-30"
+                title="Thu nhỏ"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <span className="px-1.5 text-[10px] font-extrabold text-slate-700 tabular-nums">
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(2, Number((z + 0.25).toFixed(2))))}
+                disabled={zoom >= 2}
+                className="p-1 text-slate-600 hover:text-slate-900 disabled:opacity-30"
+                title="Phóng to bản vẽ"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+              {zoom > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setZoom(1)}
+                  className="p-1 text-slate-500 hover:text-slate-900 border-l border-slate-200 ml-0.5"
+                  title="Đặt lại 100%"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Main Split: Interactive CAD SVG Map (left) + Selected Rack Inspector (right) */}
+      {/* Main Split: Interactive Vector CAD SVG Map (left) + Selected Rack Inspector (right) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        {/* Interactive SVG Canvas */}
-        <div className="xl:col-span-8 rounded-2xl border border-slate-200/90 bg-white p-3 sm:p-4 shadow-sm overflow-x-auto">
-          <div className="min-w-[760px]">
+        {/* Interactive CAD SVG Canvas */}
+        <div className="xl:col-span-8 rounded-2xl border border-slate-200/90 bg-white p-2.5 sm:p-3.5 shadow-sm overflow-auto max-h-[75vh]">
+          <div
+            style={{
+              width: `${Math.round(zoom * 100)}%`,
+              minWidth: `${Math.round(780 * zoom)}px`,
+            }}
+            className="transition-all duration-150"
+          >
             <svg
-              viewBox="0 0 1000 540"
-              className="w-full h-auto select-none"
+              viewBox={`${CVN_MAP_VIEWBOX.x} ${CVN_MAP_VIEWBOX.y} ${CVN_MAP_VIEWBOX.w} ${CVN_MAP_VIEWBOX.h}`}
+              className="w-full h-auto select-none block rounded-xl bg-white"
               role="img"
-              aria-label="Sơ đồ kho xưởng CVN Acoustics 19/11/2026"
+              aria-label="Sơ đồ kho xưởng CVN Acoustics 19/11/2026 (bản vẽ CAD vector)"
             >
-              {/* Factory Outer Shell */}
-              <rect
-                x={36}
-                y={36}
-                width={928}
-                height={484}
-                rx={8}
-                fill="#f8fafc"
-                stroke="#334155"
-                strokeWidth={2.5}
+              {/* Layer 1: Exact Vector CAD Floorplan Background */}
+              <image
+                href={CVN_MAP_IMAGE}
+                x={CVN_MAP_VIEWBOX.x}
+                y={CVN_MAP_VIEWBOX.y}
+                width={CVN_MAP_VIEWBOX.w}
+                height={CVN_MAP_VIEWBOX.h}
+                preserveAspectRatio="xMidYMid meet"
+                style={{ pointerEvents: "none" }}
               />
 
-              {/* Entrance Arrows (exact CAD positions) */}
-              <polygon points="14,270 30,282 14,294" fill="#0f172a" />
-              <text x="10" y="308" fontSize="8" fontWeight="700" fill="#475569">
-                CỬA
-              </text>
-              <polygon points="986,342 970,354 986,366" fill="#0f172a" />
-
-              {/* Stairs beside Mezzanine */}
-              <rect
-                x={348}
-                y={44}
-                width={24}
-                height={102}
-                fill="#f1f5f9"
-                stroke="#94a3b8"
-                strokeWidth={1}
-              />
-              {Array.from({ length: 10 }).map((_, i) => (
-                <line
-                  key={i}
-                  x1={348}
-                  y1={52 + i * 9}
-                  x2={372}
-                  y2={52 + i * 9}
-                  stroke="#94a3b8"
-                  strokeWidth={0.8}
-                />
-              ))}
-
-              {/* WC & Water Tank landmarks */}
-              <rect
-                x={438}
-                y={44}
-                width={42}
-                height={42}
-                rx={3}
-                fill="#f1f5f9"
-                stroke="#cbd5e1"
-              />
-              <text
-                x={459}
-                y={68}
-                textAnchor="middle"
-                fontSize="9"
-                fontWeight="700"
-                fill="#64748b"
-              >
-                WC
-              </text>
-
-              <circle
-                cx={936}
-                cy={62}
-                r={18}
-                fill="#e0f2fe"
-                stroke="#0284c7"
-                strokeWidth={1.2}
-              />
-              <text
-                x={936}
-                y={60}
-                textAnchor="middle"
-                fontSize="7"
-                fontWeight="700"
-                fill="#0369a1"
-              >
-                BỒN
-              </text>
-              <text
-                x={936}
-                y={69}
-                textAnchor="middle"
-                fontSize="7"
-                fontWeight="700"
-                fill="#0369a1"
-              >
-                NƯỚC
-              </text>
-
-              {/* Soft Temporary Buffer Zones (dashed, matching CAD clouds) */}
-              {[
-                { x: 44, y: 204, w: 60, h: 146 },
-                { x: 118, y: 278, w: 30, h: 72 },
-                { x: 44, y: 404, w: 94, h: 108 },
-                { x: 506, y: 314, w: 110, h: 28 },
-                { x: 662, y: 280, w: 78, h: 52 },
-                { x: 894, y: 308, w: 34, h: 66 },
-                { x: 716, y: 416, w: 72, h: 44 },
-                { x: 874, y: 416, w: 82, h: 40 },
-              ].map((t, i) => (
-                <g key={`tmp-${i}`}>
-                  <rect
-                    x={t.x}
-                    y={t.y}
-                    width={t.w}
-                    height={t.h}
-                    rx={6}
-                    fill="#ffffff"
-                    stroke="#cbd5e1"
-                    strokeDasharray="4 3"
-                  />
-                  <text
-                    x={t.x + t.w / 2}
-                    y={t.y + t.h / 2 + 3}
-                    textAnchor="middle"
-                    fontSize="7.5"
-                    fontWeight="600"
-                    fill="#94a3b8"
-                  >
-                    TẠM THỜI
-                  </text>
-                </g>
-              ))}
-
-              {/* Interactive Zones (Racks, Mezzanine, Offcuts, Machines, Offices) */}
-              {CVN_WAREHOUSE_ZONES.map((z) => {
-                const c = getZoneColors(z);
+              {/* Layer 2: Interactive Functional Zones (Kho kín, Hàng lẻ, Gác trên, Máy CNC, VP) */}
+              {GENERATED_ZONES.map((z) => {
                 const entries = zoneInventoryMap[z.id] ?? [];
+                const isSelected = z.id === selectedZone.id;
+                const isMatched = matchedZoneIds.has(z.id);
+                const hasLow = entries.some(
+                  (e) => e.item.stock_sheets <= e.item.min_stock_sheets
+                );
+
+                let fill = "rgba(15, 23, 42, 0.01)";
+                let stroke = "transparent";
+                let strokeWidth = 1;
+
+                if (isMatched) {
+                  fill = "rgba(250, 204, 21, 0.45)";
+                  stroke = "#ca8a04";
+                  strokeWidth = 2.6;
+                } else if (isSelected) {
+                  fill = "rgba(79, 70, 229, 0.24)";
+                  stroke = "#4338ca";
+                  strokeWidth = 2.4;
+                } else if (hasLow) {
+                  fill = "rgba(244, 63, 94, 0.28)";
+                  stroke = "#e11d48";
+                  strokeWidth = 1.6;
+                } else if (entries.length > 0) {
+                  fill = "rgba(37, 99, 235, 0.22)";
+                  stroke = "#2563eb";
+                  strokeWidth = 1.5;
+                } else if (z.kind === "OFFCUT_ZONE") {
+                  fill = "rgba(245, 158, 11, 0.14)";
+                  stroke = "rgba(217, 119, 6, 0.45)";
+                  strokeWidth = 1;
+                } else if (z.kind === "TOOL_ROOM") {
+                  fill = "rgba(124, 58, 237, 0.12)";
+                  stroke = "rgba(124, 58, 237, 0.45)";
+                  strokeWidth = 1;
+                } else if (z.kind === "MEZZANINE") {
+                  fill = "rgba(14, 165, 233, 0.18)";
+                  stroke = "rgba(2, 132, 199, 0.6)";
+                  strokeWidth = 1.2;
+                }
+
                 const totalSheetsHere = entries.reduce(
                   (sum, e) => sum + e.item.stock_sheets,
                   0
                 );
-                const isMatched = matchedZoneIds.has(z.id);
 
                 return (
                   <g
                     key={z.id}
-                    onClick={() => setSelectedZoneId(z.id)}
-                    className="cursor-pointer transition-opacity hover:opacity-90"
+                    onClick={() => handleSelectZone(z.id)}
+                    className="cursor-pointer group"
                   >
+                    <title>
+                      {z.label}
+                      {entries.length > 0
+                        ? ` — ${entries.length} mã (${totalSheetsHere} tấm)`
+                        : ""}
+                    </title>
                     <rect
                       x={z.x}
                       y={z.y}
                       width={z.w}
                       height={z.h}
-                      rx={4}
-                      fill={c.fill}
-                      stroke={c.stroke}
-                      strokeWidth={c.strokeWidth}
+                      rx={2}
+                      fill={fill}
+                      stroke={stroke}
+                      strokeWidth={strokeWidth}
+                      className="transition-colors hover:fill-indigo-500/20 hover:stroke-indigo-600"
                     />
-
-                    {/* Subtle 3-tier divider lines (H1 / H2 / H3) */}
-                    {z.kind === "RACK_3TIER" && !z.horizontalTiers && (
-                      <>
-                        <line
-                          x1={z.x}
-                          y1={z.y + z.h / 3}
-                          x2={z.x + z.w}
-                          y2={z.y + z.h / 3}
-                          stroke={c.stroke}
-                          strokeOpacity={0.35}
-                          strokeWidth={0.8}
-                        />
-                        <line
-                          x1={z.x}
-                          y1={z.y + (z.h * 2) / 3}
-                          x2={z.x + z.w}
-                          y2={z.y + (z.h * 2) / 3}
-                          stroke={c.stroke}
-                          strokeOpacity={0.35}
-                          strokeWidth={0.8}
+                    {entries.length > 0 && (
+                      <g style={{ pointerEvents: "none" }}>
+                        <rect
+                          x={z.x + z.w - 30}
+                          y={z.y + 2}
+                          width={28}
+                          height={12}
+                          rx={3}
+                          fill={hasLow ? "#e11d48" : "#1d4ed8"}
                         />
                         <text
-                          x={z.x + z.w / 2}
-                          y={z.y + 15}
+                          x={z.x + z.w - 16}
+                          y={z.y + 10.5}
                           textAnchor="middle"
-                          fontSize="8.5"
+                          fontSize="7.5"
                           fontWeight="800"
-                          fill={c.text}
+                          fill="#ffffff"
                         >
-                          {z.shortLabel}
+                          {totalSheetsHere}t
                         </text>
-                        <text
-                          x={z.x + z.w / 2}
-                          y={z.y + z.h / 2 + 3}
-                          textAnchor="middle"
-                          fontSize="7"
-                          fontWeight="600"
-                          fill={c.text}
-                          opacity={0.75}
-                        >
-                          {entries.length > 0 ? `${entries.length} mã` : "H1–H3"}
-                        </text>
-                        {totalSheetsHere > 0 && (
-                          <text
-                            x={z.x + z.w / 2}
-                            y={z.y + z.h - 7}
-                            textAnchor="middle"
-                            fontSize="7.5"
-                            fontWeight="800"
-                            fill={c.text}
-                          >
-                            {totalSheetsHere}t
-                          </text>
-                        )}
-                      </>
+                      </g>
                     )}
-
-                    {/* Horizontal 3-tier rack (F0) */}
-                    {z.kind === "RACK_3TIER" && z.horizontalTiers && (
-                      <>
-                        <line
-                          x1={z.x + z.w / 3}
-                          y1={z.y}
-                          x2={z.x + z.w / 3}
-                          y2={z.y + z.h}
-                          stroke={c.stroke}
-                          strokeOpacity={0.35}
-                          strokeWidth={0.8}
-                        />
-                        <line
-                          x1={z.x + (z.w * 2) / 3}
-                          y1={z.y}
-                          x2={z.x + (z.w * 2) / 3}
-                          y2={z.y + z.h}
-                          stroke={c.stroke}
-                          strokeOpacity={0.35}
-                          strokeWidth={0.8}
-                        />
-                        <text
-                          x={z.x + z.w / 2}
-                          y={z.y + z.h / 2 + 3}
-                          textAnchor="middle"
-                          fontSize="8.5"
-                          fontWeight="800"
-                          fill={c.text}
-                        >
-                          {z.shortLabel}
-                        </text>
-                      </>
-                    )}
-
-                    {/* Non-rack landmark labels */}
-                    {z.kind !== "RACK_3TIER" && (
-                      <text
-                        x={z.x + z.w / 2}
-                        y={z.y + z.h / 2 + 3}
-                        textAnchor="middle"
-                        fontSize={z.w < 45 ? "7" : "8.5"}
-                        fontWeight="800"
-                        fill={c.text}
-                      >
-                        {z.shortLabel}
-                      </text>
-                    )}
-
-                    {/* Pulsing Ping Dot when matched by search */}
                     {isMatched && (
                       <circle
-                        cx={z.x + z.w - 4}
-                        cy={z.y + 4}
+                        cx={z.x + z.w - 3}
+                        cy={z.y + 3}
                         r={5}
                         fill="#eab308"
                         stroke="#ffffff"
@@ -538,21 +440,191 @@ export function WarehouseFloorMap() {
                 );
               })}
 
-              {/* Footer caption inside SVG */}
-              <text
-                x={42}
-                y={534}
-                fontSize="9"
-                fontWeight="600"
-                fill="#64748b"
-              >
-                SƠ ĐỒ KHO XƯỞNG CVN ACOUSTICS (251 HOÀNG HỮU NAM) • BẤM VÀO BẤT KỲ KỆ NÀO ĐỂ XEM & GẮN MÃ TẤM PET
-              </text>
+              {/* Layer 3: Interactive 36 Racks & 108 Exact Tier Cells (H1 / H2 / H3) */}
+              {GENERATED_RACKS.map((rack) => {
+                const rackEntries = zoneInventoryMap[rack.id] ?? [];
+                const isRackSelected = rack.id === selectedZone.id;
+                const isRackMatched = matchedZoneIds.has(rack.id);
+
+                return (
+                  <g key={rack.id}>
+                    {/* Outer frame highlight when rack is selected */}
+                    {isRackSelected && (
+                      <rect
+                        x={rack.x - 1.5}
+                        y={rack.y - 1.5}
+                        width={rack.w + 3}
+                        height={rack.h + 3}
+                        rx={2.5}
+                        fill="none"
+                        stroke="#4338ca"
+                        strokeWidth={2.2}
+                        style={{ pointerEvents: "none" }}
+                      />
+                    )}
+
+                    {/* Individual Tier Cells H1 / H2 / H3 */}
+                    {rack.cells.map((cell) => {
+                      const cellEntries = rackEntries.filter(
+                        (e) => e.tier === cell.tier || (!e.tier && cell.tier === "H1")
+                      );
+                      const cellSheets = cellEntries.reduce(
+                        (sum, e) => sum + e.item.stock_sheets,
+                        0
+                      );
+                      const cellHasLow = cellEntries.some(
+                        (e) => e.item.stock_sheets <= e.item.min_stock_sheets
+                      );
+                      const isCellSelected =
+                        isRackSelected && selectedTier === cell.tier;
+                      const isCellMatched = matchedCellKeys.has(
+                        `${rack.id}:${cell.tier}`
+                      );
+
+                      let fill = "rgba(255, 255, 255, 0.01)";
+                      let stroke = "transparent";
+                      let strokeWidth = 0.8;
+
+                      if (isCellMatched) {
+                        fill = "rgba(250, 204, 21, 0.58)";
+                        stroke = "#ca8a04";
+                        strokeWidth = 2.2;
+                      } else if (isCellSelected) {
+                        fill = "rgba(79, 70, 229, 0.34)";
+                        stroke = "#4338ca";
+                        strokeWidth = 2;
+                      } else if (cellHasLow) {
+                        fill = "rgba(244, 63, 94, 0.36)";
+                        stroke = "#e11d48";
+                        strokeWidth = 1.4;
+                      } else if (cellEntries.length > 0) {
+                        fill = "rgba(37, 99, 235, 0.28)";
+                        stroke = "#2563eb";
+                        strokeWidth = 1.3;
+                      } else if (isRackSelected) {
+                        fill = "rgba(99, 102, 241, 0.1)";
+                      }
+
+                      return (
+                        <g
+                          key={`${rack.id}-${cell.tier}`}
+                          onClick={() => handleSelectCell(rack.id, cell.tier)}
+                          className="cursor-pointer"
+                        >
+                          <title>
+                            {`Kệ ${rack.id} - Tầng ${cell.tier}`}
+                            {cellEntries.length > 0
+                              ? `: ${cellEntries
+                                  .map(
+                                    (e) =>
+                                      `${e.item.pet_code} (${e.item.stock_sheets} tấm)`
+                                  )
+                                  .join(", ")}`
+                              : " (Trống)"}
+                          </title>
+                          <rect
+                            x={cell.x}
+                            y={cell.y}
+                            width={cell.w}
+                            height={cell.h}
+                            fill={fill}
+                            stroke={stroke}
+                            strokeWidth={strokeWidth}
+                            className="transition-colors hover:fill-indigo-500/25 hover:stroke-indigo-600"
+                          />
+
+                          {/* Compact sheet count badge inside occupied tier cell */}
+                          {cellEntries.length > 0 && (
+                            <g style={{ pointerEvents: "none" }}>
+                              <rect
+                                x={cell.x + cell.w - (rack.horizontal ? 21 : 23)}
+                                y={cell.y + cell.h - 11.5}
+                                width={rack.horizontal ? 20 : 22}
+                                height={10.5}
+                                rx={2.5}
+                                fill={cellHasLow ? "#e11d48" : "#1d4ed8"}
+                                fillOpacity={0.92}
+                              />
+                              <text
+                                x={cell.x + cell.w - (rack.horizontal ? 11 : 12)}
+                                y={cell.y + cell.h - 3.6}
+                                textAnchor="middle"
+                                fontSize="6.8"
+                                fontWeight="800"
+                                fill="#ffffff"
+                              >
+                                {cellSheets}t
+                              </text>
+                            </g>
+                          )}
+
+                          {/* Ping dot on matched tier cell */}
+                          {isCellMatched && (
+                            <circle
+                              cx={cell.x + cell.w - 3.5}
+                              cy={cell.y + 3.5}
+                              r={4}
+                              fill="#eab308"
+                              stroke="#ffffff"
+                              strokeWidth={1.3}
+                              style={{ pointerEvents: "none" }}
+                            />
+                          )}
+                        </g>
+                      );
+                    })}
+
+                    {/* Compact Rack ID pill (A1..J3) on top-right corner of rack */}
+                    {showRackBadges && (
+                      <g
+                        onClick={() => handleSelectZone(rack.id)}
+                        className="cursor-pointer"
+                      >
+                        <rect
+                          x={rack.x + rack.w - 17}
+                          y={rack.y - 5}
+                          width={17}
+                          height={10.5}
+                          rx={2.5}
+                          fill={
+                            isRackMatched
+                              ? "#ca8a04"
+                              : isRackSelected
+                              ? "#4338ca"
+                              : rackEntries.length > 0
+                              ? "#0f172a"
+                              : "#475569"
+                          }
+                          fillOpacity={0.9}
+                        />
+                        <text
+                          x={rack.x + rack.w - 8.5}
+                          y={rack.y + 2.7}
+                          textAnchor="middle"
+                          fontSize="6.8"
+                          fontWeight="800"
+                          fill="#ffffff"
+                        >
+                          {rack.id}
+                        </text>
+                      </g>
+                    )}
+                  </g>
+                );
+              })}
             </svg>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-500 font-medium">
+            <span>
+              Mẹo: Bấm trực tiếp vào từng ô <strong className="text-slate-700">H1 / H2 / H3</strong> trên bản vẽ CAD để xem & gắn nhanh mã PET đúng tầng.
+            </span>
+            <span className="font-semibold text-slate-600">
+              Bản vẽ gốc 19/11/2026 • 251 Hoàng Hữu Nam
+            </span>
           </div>
         </div>
 
-        {/* Right Side: Selected Rack Inspector & 1-Tap Assign */}
+        {/* Right Side: Selected Rack / Tier Inspector & 1-Tap Assign */}
         <div className="xl:col-span-4 rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-sm space-y-4">
           <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
             <div>
@@ -561,22 +633,56 @@ export function WarehouseFloorMap() {
               </div>
               <h3 className="text-lg font-extrabold text-slate-900 mt-1">
                 {selectedZone.label}
+                {selectedZone.kind === "RACK_3TIER" && selectedTier !== "ALL" && (
+                  <span className="ml-2 inline-flex items-center rounded-lg bg-indigo-600 px-2 py-0.5 text-xs font-black text-white align-middle">
+                    Tầng {selectedTier}
+                  </span>
+                )}
               </h3>
               {selectedZone.description && (
                 <p className="text-xs text-slate-500 mt-0.5">
                   {selectedZone.description}
                 </p>
               )}
-              {selectedZone.tiers && (
-                <div className="flex items-center gap-1.5 mt-2">
-                  {selectedZone.tiers.map((t) => (
-                    <span
-                      key={t}
-                      className="rounded-md bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-extrabold text-indigo-800"
-                    >
-                      Tầng {t}
-                    </span>
-                  ))}
+
+              {/* Tier Filter Pills for 3-Tier Racks */}
+              {selectedZone.kind === "RACK_3TIER" && (
+                <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTier("ALL")}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                      selectedTier === "ALL"
+                        ? "border-slate-900 bg-slate-900 text-white"
+                        : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    Cả kệ ({allSelectedEntries.length})
+                  </button>
+                  {(["H1", "H2", "H3"] as const).map((t) => {
+                    const count = allSelectedEntries.filter(
+                      (e) => e.tier === t || (!e.tier && t === "H1")
+                    ).length;
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => {
+                          setSelectedTier(t);
+                          setAssignTier(t);
+                        }}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                          selectedTier === t
+                            ? "border-indigo-600 bg-indigo-600 text-white"
+                            : count > 0
+                            ? "border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100"
+                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        {t} ({count})
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -585,22 +691,26 @@ export function WarehouseFloorMap() {
             </div>
           </div>
 
-          {/* Items currently stored in this Rack */}
+          {/* Items currently stored in this Rack / Tier */}
           <div className="space-y-2">
             <div className="text-xs font-extrabold uppercase text-slate-500 flex items-center justify-between">
-              <span>Hàng đang nằm tại đây ({selectedEntries.length})</span>
+              <span>
+                Hàng đang nằm tại đây ({filteredSelectedEntries.length})
+              </span>
             </div>
 
-            {selectedEntries.length === 0 ? (
+            {filteredSelectedEntries.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center space-y-1">
                 <Boxes className="h-7 w-7 text-slate-300 mx-auto" />
                 <div className="text-xs font-bold text-slate-600">
-                  Kệ này hiện đang trống (chưa gắn mã PET)
+                  {selectedZone.kind === "RACK_3TIER" && selectedTier !== "ALL"
+                    ? `Ô ${selectedZone.id} - Tầng ${selectedTier} đang trống`
+                    : "Vị trí này hiện đang trống (chưa gắn mã PET)"}
                 </div>
               </div>
             ) : (
               <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                {selectedEntries.map(({ item, tier }) => {
+                {filteredSelectedEntries.map(({ item, tier }) => {
                   const isLow = item.stock_sheets <= item.min_stock_sheets;
                   return (
                     <div
@@ -657,7 +767,7 @@ export function WarehouseFloorMap() {
             )}
           </div>
 
-          {/* 1-Tap Assign PET Code to this Rack */}
+          {/* 1-Tap Assign PET Code to this Rack / Tier */}
           {canAssign &&
             (selectedZone.kind === "RACK_3TIER" ||
               selectedZone.kind === "MEZZANINE" ||
@@ -668,7 +778,10 @@ export function WarehouseFloorMap() {
               >
                 <div className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
                   <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
-                  Gắn nhanh 1 mã PET vào {selectedZone.label}
+                  Gắn nhanh 1 mã PET vào{" "}
+                  {selectedZone.kind === "RACK_3TIER"
+                    ? `${selectedZone.label} - ${assignTier}`
+                    : selectedZone.label}
                 </div>
 
                 <select
@@ -680,7 +793,9 @@ export function WarehouseFloorMap() {
                   {inventory.map((i) => (
                     <option key={i.id} value={i.id}>
                       {i.pet_code} ({i.thickness_mm}mm) — {i.stock_sheets} tấm
-                      {i.rack_location ? ` [${i.rack_location}]` : " [Chưa gắn kệ]"}
+                      {i.rack_location
+                        ? ` [${i.rack_location}]`
+                        : " [Chưa gắn kệ]"}
                     </option>
                   ))}
                 </select>
@@ -689,7 +804,11 @@ export function WarehouseFloorMap() {
                   {selectedZone.kind === "RACK_3TIER" && (
                     <select
                       value={assignTier}
-                      onChange={(e) => setAssignTier(e.target.value)}
+                      onChange={(e) => {
+                        const t = e.target.value as TierKey;
+                        setAssignTier(t);
+                        setSelectedTier(t);
+                      }}
                       className="rounded-xl border border-indigo-200 bg-white px-2.5 py-2 text-xs font-bold text-slate-900"
                     >
                       <option value="H1">Tầng H1 (Dưới)</option>
@@ -714,7 +833,11 @@ export function WarehouseFloorMap() {
                   className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 px-3.5 py-2.5 text-xs font-extrabold text-white disabled:opacity-50"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  {saving ? "Đang lưu vị trí..." : `Xếp vào ${selectedZone.label}`}
+                  {saving
+                    ? "Đang lưu vị trí..."
+                    : selectedZone.kind === "RACK_3TIER"
+                    ? `Xếp vào ${selectedZone.label} - ${assignTier}`
+                    : `Xếp vào ${selectedZone.label}`}
                 </button>
               </form>
             )}
