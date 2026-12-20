@@ -21,13 +21,18 @@ export async function callGemini(options: {
   contents: GeminiContent[];
   jsonMode?: boolean;
   temperature?: number;
+  modelOverride?: string;
 }): Promise<string> {
   const apiKey = (process.env.GEMINI_API_KEY ?? "").trim();
   if (!apiKey || apiKey.includes("your-gemini-api-key")) {
     throw new Error("Chưa cấu hình GEMINI_API_KEY.");
   }
 
-  const model = (process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite").trim();
+  const model = (
+    options.modelOverride ??
+    process.env.GEMINI_MODEL ??
+    "gemini-3.5-flash-lite"
+  ).trim();
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent`;

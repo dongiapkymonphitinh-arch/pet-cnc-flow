@@ -6,8 +6,7 @@ import {
 } from "@/lib/ai/factoryAnalytics";
 import { buildCvnAiBrainPrompt } from "@/lib/ai/cvnKnowledgeBase";
 import { isGeminiConfigured } from "@/lib/ai/gemini";
-import { isGrokConfigured } from "@/lib/ai/grok";
-import { normalizeAiMode, runMultiAiText } from "@/lib/ai/multiAi";
+import { isGroqConfigured, normalizeAiMode, runMultiAiText } from "@/lib/ai/multiAi";
 import {
   getTodayDateVN,
   type ProductionOrder,
@@ -143,7 +142,7 @@ export async function POST(request: Request) {
     let latencyMs = 0;
     let fallbackNotice: string | null = null;
 
-    if (isGeminiConfigured() || isGrokConfigured()) {
+    if (isGeminiConfigured() || isGroqConfigured()) {
       const cvnReportBrain = buildCvnAiBrainPrompt("REPORT", auth.profile.role);
       const systemInstruction = `Bạn là Giám đốc Vận hành & Chuyên gia Lean Manufacturing tại xưởng gia công tấm tiêu âm PET Acoustic (CVN Acoustics).
 Hãy viết BÁO CÁO ĐIỀU HÀNH BẰNG TIẾNG VIỆT rõ ràng, súc tích, thực tế dựa TUYỆT ĐỐI trên số liệu JSON được cung cấp (không bịa thêm con số hoặc mã đơn không có trong dữ liệu), và ĐỐI CHIẾU với chuẩn KPI chính thức của CVN bên dưới.
@@ -173,8 +172,8 @@ Cấu trúc bắt buộc gồm 5 mục Markdown rõ ràng:
       });
 
       report = aiRes.text;
-      usedGemini = aiRes.engines.includes("GEMINI");
-      usedGrok = aiRes.engines.includes("GROK");
+      usedGemini = aiRes.engines.length > 0;
+      usedGrok = false;
       engineLabel = aiRes.engineLabel;
       latencyMs = aiRes.latencyMs;
       fallbackNotice = aiRes.fallbackNotice;

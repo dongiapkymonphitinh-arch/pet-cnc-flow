@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { requireActiveProfile } from "@/lib/supabase/authGuard";
 import { isGeminiConfigured } from "@/lib/ai/gemini";
-import { getGrokModel, isGrokConfigured } from "@/lib/ai/grok";
+import {
+  getDeepGeminiModel,
+  getFastGeminiModel,
+  isGroqConfigured,
+} from "@/lib/ai/multiAi";
 
 export async function GET() {
   const auth = await requireActiveProfile(
@@ -10,11 +14,15 @@ export async function GET() {
   );
   if (!auth.ok) return auth.response;
 
+  const geminiReady = isGeminiConfigured();
+  const groqReady = isGroqConfigured();
+
   return NextResponse.json({
     ok: true,
-    geminiReady: isGeminiConfigured(),
-    geminiModel: (process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite").trim(),
-    grokReady: isGrokConfigured(),
-    grokModel: getGrokModel(),
+    geminiReady,
+    fastModel: getFastGeminiModel(),
+    deepModel: getDeepGeminiModel(),
+    groqReady,
+    freeDualReady: geminiReady,
   });
 }

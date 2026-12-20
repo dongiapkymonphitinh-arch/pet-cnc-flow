@@ -3,8 +3,7 @@ import { requireActiveProfile } from "@/lib/supabase/authGuard";
 import { buildFactoryContextSummary } from "@/lib/ai/factoryAnalytics";
 import { buildCvnAiBrainPrompt } from "@/lib/ai/cvnKnowledgeBase";
 import { isGeminiConfigured } from "@/lib/ai/gemini";
-import { isGrokConfigured } from "@/lib/ai/grok";
-import { normalizeAiMode, runMultiAiText } from "@/lib/ai/multiAi";
+import { isGroqConfigured, normalizeAiMode, runMultiAiText } from "@/lib/ai/multiAi";
 import type { ProductionOrder, Profile, WarehouseInventory } from "@/lib/types";
 
 interface ChatMessageInput {
@@ -93,7 +92,7 @@ export async function POST(request: Request) {
       "Toàn bộ dữ liệu trực tiếp"
     );
 
-    if (!isGeminiConfigured() && !isGrokConfigured()) {
+    if (!isGeminiConfigured() && !isGroqConfigured()) {
       const topOp = summary.fairKpis[0];
       const crit = summary.inventoryForecast.filter(
         (i) => i.riskLevel === "CRITICAL"
@@ -144,8 +143,7 @@ ${JSON.stringify(summary)}`;
 
     return NextResponse.json({
       ok: true,
-      usedGemini: aiRes.engines.includes("GEMINI"),
-      usedGrok: aiRes.engines.includes("GROK"),
+      usedGemini: aiRes.engines.some((e) => e.startsWith("GEMINI") || e === "AI_1"),
       engineLabel: aiRes.engineLabel,
       latencyMs: aiRes.latencyMs,
       fallbackNotice: aiRes.fallbackNotice,

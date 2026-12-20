@@ -64,9 +64,10 @@ export function AiControlCenter() {
   const [aiMode, setAiMode] = useState<AiModeOption>("FAST");
   const [aiStatus, setAiStatus] = useState<{
     geminiReady: boolean;
-    grokReady: boolean;
-    geminiModel: string;
-    grokModel: string;
+    fastModel: string;
+    deepModel: string;
+    groqReady: boolean;
+    freeDualReady: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -396,18 +397,18 @@ export function AiControlCenter() {
         </button>
       </div>
 
-      {/* Multi-AI 3-Mode Selector Bar (Gemini + Grok + Cross-Check) */}
+      {/* Multi-AI 3-Mode Selector Bar (100% Free — 0đ) */}
       {(tab === "REPORT" || tab === "CHAT") && (
         <div className="no-print rounded-2xl border border-slate-200/90 bg-white px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-              Chế độ AI:
+              Chế độ AI (Miễn phí):
             </span>
-            <div className="inline-flex rounded-xl bg-slate-100 p-1 gap-1">
+            <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 gap-1">
               {(
                 [
-                  ["FAST", "Nhanh (Gemini)", Zap],
-                  ["DEEP", "Chuyên sâu (Grok)", Brain],
+                  ["FAST", "Nhanh (3.5 Lite)", Zap],
+                  ["DEEP", "Chuyên sâu (3.8 Flash)", Brain],
                   ["CROSS_CHECK", "Kiểm toán chéo (2 AI)", ShieldCheck],
                 ] as const
               ).map(([modeVal, label, Icon]) => (
@@ -445,27 +446,14 @@ export function AiControlCenter() {
                   aiStatus?.geminiReady ? "bg-emerald-500" : "bg-slate-300"
                 }`}
               />
-              Gemini
+              2 Động cơ Gemini sẵn sàng (0đ)
             </span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 border ${
-                aiStatus?.grokReady
-                  ? "bg-indigo-50 text-indigo-700 border-indigo-200"
-                  : "bg-slate-50 text-slate-500 border-slate-200"
-              }`}
-              title={
-                aiStatus?.grokReady
-                  ? `Model: ${aiStatus.grokModel}`
-                  : "Gắn biến XAI_API_KEY trên Vercel để bật Grok"
-              }
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  aiStatus?.grokReady ? "bg-indigo-600" : "bg-slate-300"
-                }`}
-              />
-              Grok {aiStatus?.grokReady ? `(${aiStatus.grokModel})` : "(Chờ key)"}
-            </span>
+            {aiStatus?.groqReady && (
+              <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 border bg-indigo-50 text-indigo-700 border-indigo-200">
+                <span className="h-1.5 w-1.5 rounded-full bg-indigo-600" />
+                Groq Llama 70B (0đ)
+              </span>
+            )}
           </div>
         </div>
       )}
