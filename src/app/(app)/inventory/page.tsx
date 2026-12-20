@@ -8,12 +8,16 @@ import {
   CheckCircle2,
   History,
   Plus,
+  Scissors,
+  Wrench,
   X,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { computeInventoryForecast } from "@/lib/ai/factoryAnalytics";
+import { OffcutInventoryTab } from "@/components/inventory/OffcutInventoryTab";
+import { MachineMaintenanceTab } from "@/components/inventory/MachineMaintenanceTab";
 import { Modal } from "@/components/ui/Modal";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import {
@@ -31,7 +35,9 @@ export default function InventoryPage() {
   const canModify =
     currentProfile.role === "MANAGER" || currentProfile.role === "ACCOUNTANT";
 
-  const [activeTab, setActiveTab] = useState<"STOCK" | "LEDGER">("STOCK");
+  const [activeTab, setActiveTab] = useState<
+    "STOCK" | "OFFCUTS" | "MAINTENANCE" | "LEDGER"
+  >("STOCK");
   const [modalOpen, setModalOpen] = useState(false);
   const [mode, setMode] = useState<"IMPORT" | "MANUAL_ADJUST">("IMPORT");
   const [petCode, setPetCode] = useState("");
@@ -207,6 +213,32 @@ export default function InventoryPage() {
 
         <button
           type="button"
+          onClick={() => setActiveTab("OFFCUTS")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors ${
+            activeTab === "OFFCUTS"
+              ? "bg-slate-900 text-white"
+              : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          <Scissors className="h-4 w-4" />
+          Kho Phôi Dư (≥300mm)
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("MAINTENANCE")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors ${
+            activeTab === "MAINTENANCE"
+              ? "bg-slate-900 text-white"
+              : "text-slate-600 hover:bg-slate-100"
+          }`}
+        >
+          <Wrench className="h-4 w-4" />
+          Máy Amor (BT-03)
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab("LEDGER")}
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors ${
             activeTab === "LEDGER"
@@ -219,7 +251,11 @@ export default function InventoryPage() {
         </button>
       </div>
 
-      {activeTab === "STOCK" ? (
+      {activeTab === "OFFCUTS" ? (
+        <OffcutInventoryTab />
+      ) : activeTab === "MAINTENANCE" ? (
+        <MachineMaintenanceTab />
+      ) : activeTab === "STOCK" ? (
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead className="bg-slate-50 text-left text-xs font-bold uppercase text-slate-500">

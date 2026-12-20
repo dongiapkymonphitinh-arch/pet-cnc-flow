@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Edit3,
   ExternalLink,
@@ -35,6 +35,23 @@ export default function OrdersPage() {
   const [editingOrder, setEditingOrder] = useState<ProductionOrder | null>(null);
   const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
   const [deletingOrder, setDeletingOrder] = useState<ProductionOrder | null>(null);
+  const qrHandledRef = useRef(false);
+
+  // Tự động tra cứu & mở lệnh khi quét Tem QR (?code=LSX-...)
+  useEffect(() => {
+    if (qrHandledRef.current || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const code = (params.get("code") || "").trim();
+    if (!code) return;
+    setSearch(code);
+    const matched = orders.find(
+      (o) => o.order_code.toUpperCase() === code.toUpperCase()
+    );
+    if (matched) {
+      setAuditOrder(matched);
+      qrHandledRef.current = true;
+    }
+  }, [orders]);
 
   const isManager = currentProfile.role === "MANAGER";
   const canCreateOrders =

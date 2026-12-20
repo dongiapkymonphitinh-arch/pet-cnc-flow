@@ -104,6 +104,7 @@ export interface ProductionOrder {
   defect_sheets: number;
   defect_category: DefectCategory | null;
   defect_note: string | null;
+  defect_photo_url?: string | null;
 
   cad_link: string | null;
   notes: string | null;
@@ -282,14 +283,89 @@ export const QS_PAYMENT_LABELS: Record<QsPaymentStatus, string> = {
   PAID: "Đã thu đủ",
 };
 
+export type OffcutStatus = "AVAILABLE" | "RESERVED" | "USED";
+
+export interface WarehouseOffcut {
+  id: string;
+  pet_code: string;
+  color_name: string;
+  thickness_mm: number;
+  width_mm: number;
+  height_mm: number;
+  quantity: number;
+  source_order_code: string | null;
+  location_note: string;
+  status: OffcutStatus;
+  photo_url: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type MaintenanceLogType =
+  | "BLADE_CHANGE"
+  | "FELT_CHANGE"
+  | "ERROR_INCIDENT"
+  | "PREVENTIVE_CHECK";
+
+export interface MachineMaintenanceLog {
+  id: string;
+  machine_name: string;
+  log_type: MaintenanceLogType;
+  error_code: string;
+  title: string;
+  action_taken: string;
+  cost_vnd: number;
+  downtime_minutes: number;
+  sheets_counter_at_log: number;
+  logged_by: string | null;
+  logged_by_name: string;
+  occurred_at: string;
+  created_at: string;
+}
+
+export interface FactoryCostSettings {
+  id: string;
+  electricity_normal_vnd: number;
+  electricity_peak_vnd: number;
+  machine_power_kw: number;
+  machine_load_factor: number;
+  machine_purchase_vnd: number;
+  depreciation_years: number;
+  operating_hours_per_year: number;
+  factory_rent_monthly_vnd: number;
+  cnc_area_share_pct: number;
+  cnc_operator_monthly_vnd: number;
+  cnc_crew_count: number;
+  cnc_ot_hourly_vnd: number;
+  blade_price_vnd: number;
+  sheets_per_blade: number;
+  felt_price_vnd: number;
+  felt_months_cycle: number;
+  pet_9mm_cost_vnd: number;
+  pet_12mm_cost_vnd: number;
+  sell_price_divisor: number;
+  vat_pct: number;
+  overhead_pct: number;
+  notes: string;
+  updated_at?: string;
+}
+
+export const MAINTENANCE_LOG_LABELS: Record<MaintenanceLogType, string> = {
+  BLADE_CHANGE: "Thay lưỡi dao EOT / Dao V",
+  FELT_CHANGE: "Thay bàn lót nỉ (Felt)",
+  ERROR_INCIDENT: "Sự cố / Báo lỗi máy (VD: AL20.3)",
+  PREVENTIVE_CHECK: "Bảo trì / Vệ sinh định kỳ",
+};
+
 export const DEFECT_CATEGORY_LABELS: Record<DefectCategory, string> = {
   NONE: "Không có lỗi",
-  PERSONAL_CNC: "Lỗi thao tác CNC (Cá nhân)",
-  PERSONAL_TECH: "Lỗi file CAD/DXF (Kỹ thuật)",
-  PERSONAL_WAREHOUSE: "Lỗi bốc xếp / cấp phát (Kho)",
-  SYSTEM_MACHINE: "Lỗi máy CNC / dao cắt / điện (Hệ thống)",
-  MATERIAL_DEFECT: "Lỗi tấm PET từ NCC (Vật tư)",
-  OTHER: "Nguyên nhân khác",
+  PERSONAL_TECH: "L1 • Lỗi bản vẽ / DXF (Kỹ thuật)",
+  PERSONAL_CNC: "L2 • Lỗi thao tác cắt CNC (Cá nhân)",
+  SYSTEM_MACHINE: "L3 • Lỗi máy Amor / dao / điện",
+  MATERIAL_DEFECT: "VT • Lỗi tấm PET từ NCC",
+  PERSONAL_WAREHOUSE: "KHO • Lỗi bốc xếp / cấp phát",
+  OTHER: "KHÁC • Nguyên nhân khác",
 };
 
 export const DEFECT_GROUP_MAP: Record<DefectCategory, string> = {

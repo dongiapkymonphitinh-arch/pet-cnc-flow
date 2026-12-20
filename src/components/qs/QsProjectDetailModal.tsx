@@ -35,6 +35,11 @@ import {
   evaluateMarginTrafficLight,
   type PetGradeCode,
 } from "@/lib/qs/cvnNorms";
+import {
+  computeCleanRoundDiscount,
+  downloadTwoSheetExcel,
+  evaluateProjectPriceBenchmark,
+} from "@/lib/qs/cvnPriceBenchmarks";
 import { OrderPipelineStepper } from "@/components/orders/OrderPipelineStepper";
 import { OrderStatusBadge } from "@/components/orders/OrderStatusBadge";
 import { QsPrintableQuoteModal } from "./QsPrintableQuoteModal";
@@ -143,7 +148,7 @@ export function QsProjectDetailModal({
     project?.sheet_area_m2 ?? STANDARD_PET_SHEET_AREA_M2
   );
   const [defaultWastePct, setDefaultWastePct] = useState<number>(
-    project?.default_waste_pct ?? 10
+    project?.default_waste_pct ?? 15
   );
   const [vatPct, setVatPct] = useState<number>(project?.vat_pct ?? 8);
   const [discountAmount, setDiscountAmount] = useState<number>(
@@ -1626,9 +1631,38 @@ export function QsProjectDetailModal({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">
-                      Chiết khấu (VNĐ)
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] font-bold text-slate-500 uppercase">
+                        Chiết khấu (VNĐ)
+                      </label>
+                      {canEditQs && financials.subtotalBeforeDiscount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const r = computeCleanRoundDiscount({
+                              subtotalBeforeDiscount:
+                                financials.subtotalBeforeDiscount,
+                              vatPct,
+                              roundStepVnd: 100_000,
+                            });
+                            setDiscountAmount(r.suggestedDiscountBeforeVat);
+                            showToast({
+                              type: "success",
+                              title: `Đã làm tròn chẵn tổng tiền thành ${formatVnd(
+                                r.targetTotalAfterVat
+                              )}`,
+                              description: `Phần lẻ ${formatVnd(
+                                r.suggestedDiscountBeforeVat
+                              )} đã đưa vào Chiết khấu theo quy tắc CVN (02/12).`,
+                            });
+                          }}
+                          className="text-[10px] font-extrabold text-indigo-700 hover:underline"
+                          title="Làm tròn chẵn tổng thanh toán về bội số 100.000đ, phần lẻ đưa vào chiết khấu (Quy tắc Sếp 02/12)"
+                        >
+                          Làm tròn chẵn
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="number"
                       min={0}
@@ -1697,6 +1731,42 @@ export function QsProjectDetailModal({
                       {formatVnd(financials.revenueAfterVat)}
                     </span>
                   </div>
+
+                  {/* Live CVN 141-row Historical Price Benchmark */}
+                  {(() => {
+                    const petArea = rows
+                      .filter((r) => r.category === "PET_PANEL")
+                      .reduce((s, r) => s + Number(r.area_m2 || 0), 0);
+                    const hint = `${projectName} ${rows
+                      .map((r) => r.item_name)
+                      .join(" ")}`;
+                    const verdict = evaluateProjectPriceBenchmark(
+                      petArea,
+                      financials.revenueBeforeVat,
+                      hint
+                    );
+                    if (!verdict) return null;
+                    return (
+                      <div
+                        className={`mt-2 rounded-xl border px-3 py-2 text-[11px] leading-relaxed ${
+                          verdict.status === "IN_RANGE"
+                            ? "border-emerald-200 bg-emerald-50/70 text-emerald-900"
+                            : verdict.status === "TOO_LOW"
+                            ? "border-rose-200 bg-rose-50/80 text-rose-900"
+                            : "border-amber-200 bg-amber-50/80 text-amber-900"
+                        }`}
+                      >
+                        <div className="font-extrabold">
+                          Đối chiếu 141 giá lịch sử CVN ({verdict.tier.label}):{" "}
+                          <span className="tabular-nums">
+                            {formatVnd(verdict.currentPerM2)}/m²
+                          </span>{" "}
+                          (chưa VAT)
+                        </div>
+                        <div>{verdict.message}</div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             </>
@@ -2068,11 +2138,22 @@ export function QsProjectDetailModal({
             </button>
             <button
               type="button"
+              onClick={() =>
+                downloadTwoSheetExcel(syntheticProject, boqAsTyped, financials)
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+              title="Xuất file Excel 2 Sheet: Sheet 1 Tóm tắt nội bộ trình Sếp (÷ 0,6 & 9mm/12mm) + Sheet 2 Báo giá sạch gửi khách"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Excel 2 Sheet (Sếp + Khách)
+            </button>
+            <button
+              type="button"
               onClick={() => exportBoqToCsv(syntheticProject, boqAsTyped)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
             >
               <Download className="h-3.5 w-3.5" />
-              Xuất BOQ Excel
+              CSV BOQ
             </button>
           </div>
 

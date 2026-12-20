@@ -1,12 +1,13 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import {
   CheckCircle2,
   ExternalLink,
   FileCheck2,
   Image as ImageIcon,
   Lock,
+  QrCode,
   ShieldCheck,
   X,
 } from "lucide-react";
@@ -21,6 +22,7 @@ import {
   type UserRole,
 } from "@/lib/types";
 import { Modal } from "@/components/ui/Modal";
+import { OrderQrLabelModal } from "./OrderQrLabelModal";
 import {
   OrderStatusBadge,
   OverdueBadge,
@@ -33,11 +35,14 @@ interface AuditTrailModalProps {
 }
 
 export function AuditTrailModal({ order, onClose }: AuditTrailModalProps) {
+  const [qrOpen, setQrOpen] = useState(false);
+
   if (!order) return null;
 
   const logs = Array.isArray(order.audit_logs) ? order.audit_logs : [];
   const safeCad = safeExternalUrl(order.cad_link);
   const safePhoto = safeExternalUrl(order.warehouse_photo_url);
+  const safeDefectPhoto = safeExternalUrl(order.defect_photo_url);
 
   return (
     <Modal
@@ -60,14 +65,25 @@ export function AuditTrailModal({ order, onClose }: AuditTrailModalProps) {
               {order.project_name}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-lg text-slate-400 hover:bg-slate-200 hover:text-slate-700"
-            aria-label="Đóng"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setQrOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+              title="In tem QR dán kiện hàng"
+            >
+              <QrCode className="h-4 w-4" />
+              Tem QR
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-lg text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+              aria-label="Đóng"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         <div className="p-5 space-y-5 max-h-[82vh] overflow-y-auto">
@@ -199,6 +215,28 @@ export function AuditTrailModal({ order, onClose }: AuditTrailModalProps) {
             </div>
           )}
 
+          {/* QC Defect Photo */}
+          {safeDefectPhoto && (
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-rose-700 uppercase tracking-wider">
+                <ImageIcon className="h-4 w-4 text-rose-600" />
+                Ảnh chụp lỗi QC tại máy CNC
+              </div>
+              <a
+                href={safeDefectPhoto}
+                target="_blank"
+                rel="noreferrer"
+                className="block rounded-xl overflow-hidden border border-rose-200 max-h-60 bg-rose-50/40"
+              >
+                <img
+                  src={safeDefectPhoto}
+                  alt={`Ảnh lỗi QC lệnh ${order.order_code}`}
+                  className="w-full max-h-60 object-contain"
+                />
+              </a>
+            </div>
+          )}
+
           {/* Electronic Audit Trail Timeline */}
           <div className="space-y-3">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-700 uppercase tracking-wider">
@@ -252,6 +290,13 @@ export function AuditTrailModal({ order, onClose }: AuditTrailModalProps) {
           </div>
         </div>
       </div>
+
+      {qrOpen && (
+        <OrderQrLabelModal
+          order={order}
+          onClose={() => setQrOpen(false)}
+        />
+      )}
     </Modal>
   );
 }

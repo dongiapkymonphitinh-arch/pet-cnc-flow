@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -12,6 +13,7 @@ import {
   Minus,
   Play,
   Plus,
+  QrCode,
   X,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -19,6 +21,7 @@ import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { notifyTelegram } from "@/lib/telegram";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
+import { OrderQrLabelModal } from "@/components/orders/OrderQrLabelModal";
 import { OverdueBadge } from "@/components/orders/OrderStatusBadge";
 import { PushNotificationToggle } from "@/components/notifications/PushNotificationToggle";
 import { OrderCardSkeleton } from "@/components/ui/Skeleton";
@@ -33,11 +36,11 @@ import {
 } from "@/lib/types";
 
 const DEFECT_OPTIONS: DefectCategory[] = [
-  "PERSONAL_CNC",
-  "PERSONAL_TECH",
-  "PERSONAL_WAREHOUSE",
-  "SYSTEM_MACHINE",
-  "MATERIAL_DEFECT",
+  "PERSONAL_TECH", // L1
+  "PERSONAL_CNC", // L2
+  "SYSTEM_MACHINE", // L3
+  "MATERIAL_DEFECT", // VT
+  "PERSONAL_WAREHOUSE", // KHO
   "OTHER",
 ];
 
@@ -62,8 +65,10 @@ export function CncMobileView() {
   const [defectCategory, setDefectCategory] =
     useState<DefectCategory>("PERSONAL_CNC");
   const [defectNote, setDefectNote] = useState("");
+  const [defectPhotoFile, setDefectPhotoFile] = useState<File | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
+  const [qrOrder, setQrOrder] = useState<ProductionOrder | null>(null);
 
   const pendingCnc = useMemo(
     () => orders.filter((o) => o.status === "PENDING_CNC"),
@@ -125,6 +130,7 @@ export function CncMobileView() {
     setDefectSheets(0);
     setDefectCategory("PERSONAL_CNC");
     setDefectNote("");
+    setDefectPhotoFile(null);
   };
 
   const handleCompleteSubmit = async (e: React.FormEvent) => {
@@ -162,13 +168,48 @@ export function CncMobileView() {
       const finalCategory: DefectCategory =
         defectSheets === 0 ? "NONE" : defectCategory;
 
-      const { data, error } = await supabase.rpc("complete_cnc_order", {
+      // Upload QC defect photo if attached (non-blocking fallback)
+      let defectPhotoUrl: string | null = null;
+      if (defectSheets > 0 && defectPhotoFile) {
+        try {
+          const ext = (defectPhotoFile.name.split(".").pop() || "jpg").replace(
+            /[^a-zA-Z0-9]/g,
+            ""
+          );
+          const path = `qc-defects/${completingOrder.order_code}-${Date.now()}.${ext}`;
+          const { error: upErr } = await supabase.storage
+            .from("handover-photos")
+            .upload(path, defectPhotoFile, { upsert: true });
+          if (!upErr) {
+            const { data: pub } = supabase.storage
+              .from("handover-photos")
+              .getPublicUrl(path);
+            defectPhotoUrl = pub.publicUrl || null;
+          }
+        } catch {
+          // Bỏ qua nếu bucket chưa bật, không chặn chốt lệnh
+        }
+      }
+
+      const rpcPayload: Record<string, unknown> = {
         p_order_id: completingOrder.id,
         p_actual_sheets: actualSheets,
         p_defect_sheets: defectSheets,
         p_defect_category: finalCategory,
         p_defect_note: defectNote.trim() || null,
-      });
+      };
+      if (defectPhotoUrl) {
+        rpcPayload.p_defect_photo_url = defectPhotoUrl;
+      }
+
+      let { data, error } = await supabase.rpc("complete_cnc_order", rpcPayload);
+      // Fallback if DB hasn't run v3 SQL yet (5-arg signature)
+      if (error && defectPhotoUrl && error.message.includes("p_defect_photo_url")) {
+        delete rpcPayload.p_defect_photo_url;
+        const retry = await supabase.rpc("complete_cnc_order", rpcPayload);
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (error) throw error;
       if (data) upsertOrderLocal(data as ProductionOrder);
@@ -438,13 +479,23 @@ export function CncMobileView() {
                       Xong lúc: {formatDateTimeVN(order.cnc_completed_at)}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setAuditOrder(order)}
-                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700"
-                  >
-                    Xem
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setQrOrder(order)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-bold text-white hover:bg-slate-800"
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      Tem QR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAuditOrder(order)}
+                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700"
+                    >
+                      Xem
+                    </button>
+                  </div>
                 </div>
               ))
             )}
@@ -617,9 +668,27 @@ export function CncMobileView() {
                     required
                     value={defectNote}
                     onChange={(e) => setDefectNote(e.target.value)}
-                    placeholder="Ghi rõ nguyên nhân (VD: Mất điện đột ngột giữa đường cắt / Lỗi file DXF lệch kích thước...)"
+                    placeholder="Ghi rõ nguyên nhân (VD: L1 sai kích thước bản vẽ / L2 trượt chân không / L3 báo AL20.3...)"
                     className="w-full rounded-xl border border-rose-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-rose-600 focus:outline-none"
                   />
+
+                  <label className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-rose-300 bg-white px-3 py-2.5 cursor-pointer hover:bg-rose-50/40">
+                    <span className="inline-flex items-center gap-2 text-xs font-bold text-rose-800">
+                      <Camera className="h-4 w-4 shrink-0" />
+                      {defectPhotoFile
+                        ? `Đã chọn ảnh: ${defectPhotoFile.name}`
+                        : "Chụp ảnh tấm lỗi QC (tùy chọn, giúp minh bạch trách nhiệm)"}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={(e) =>
+                        setDefectPhotoFile(e.target.files?.[0] ?? null)
+                      }
+                    />
+                  </label>
                 </div>
               )}
 
@@ -649,6 +718,16 @@ export function CncMobileView() {
       <AuditTrailModal
         order={auditOrder}
         onClose={() => setAuditOrder(null)}
+      />
+
+      <OrderQrLabelModal
+        order={qrOrder}
+        operatorName={
+          qrOrder?.cnc_operator_id
+            ? profileMap[qrOrder.cnc_operator_id]?.full_name
+            : currentProfile.full_name
+        }
+        onClose={() => setQrOrder(null)}
       />
     </div>
   );

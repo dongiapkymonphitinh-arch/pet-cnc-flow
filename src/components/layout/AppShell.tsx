@@ -8,6 +8,7 @@ import {
   Boxes,
   Calculator,
   ClipboardList,
+  FileCode2,
   FileSpreadsheet,
   Home,
   LogOut,
@@ -47,6 +48,14 @@ const NAV_ITEMS: NavItem[] = [
     group: "QS",
     icon: Calculator,
     roles: ["QS", "MANAGER", "ACCOUNTANT", "GM"],
+  },
+  {
+    href: "/dxf-checker",
+    label: "Kiểm DXF & Giá thành",
+    shortLabel: "DXF/Giá",
+    group: "QS",
+    icon: FileCode2,
+    roles: ["MANAGER", "QS", "ACCOUNTANT", "GM", "CNC"],
   },
   {
     href: "/orders",
@@ -93,6 +102,7 @@ const NAV_ITEMS: NavItem[] = [
 const PAGE_TITLES: Record<string, string> = {
   "/": "Không gian làm việc",
   "/qs": "QS • Dự toán BOQ, Công thợ khoán & Sản xuất",
+  "/dxf-checker": "Kiểm lỗi File DXF • Giá thành Xưởng • Bảng giá Lịch sử",
   "/orders": "Danh sách Lệnh Sản Xuất",
   "/inventory": "Tồn kho nguyên liệu PET",
   "/misa-export": "Xuất chứng từ MISA & Lịch sử kho",
