@@ -133,6 +133,98 @@ export interface WorkshopSupplyTool {
   created_at: string;
 }
 
+export type PipelineGate =
+  | "SALE_INTAKE"
+  | "SITE_SURVEY"
+  | "DEPOSIT_LOCK"
+  | "DESIGN_PRODUCTION"
+  | "SHIPPED_TO_SITE"
+  | "INSTALLED_ACCEPTED"
+  | "AR_COLLECTION"
+  | "CLOSED_PAID";
+
+export interface SaleAiWarning {
+  severity: "BLOCKER" | "WARNING";
+  message: string;
+}
+
+export interface SurveyMeasurementZone {
+  zoneName: string;
+  widthMm: number;
+  heightMmWithSkirting: number;
+  wallFlatness: "OK" | "UNEVEN";
+  installHeightM: number;
+  obstacles: string;
+}
+
+export interface SurveyDataPayload {
+  zones?: SurveyMeasurementZone[];
+  photoUrls?: string[];
+  siteNotes?: string;
+}
+
+export interface PipelineTimelineEntry {
+  gate: PipelineGate;
+  actor_name: string;
+  actor_role: string;
+  action: string;
+  note?: string;
+  at: string;
+}
+
+export interface ProjectPipeline {
+  id: string;
+  project_code: string;
+  project_name: string;
+  customer_name: string;
+  customer_phone: string;
+  site_address: string;
+  sale_owner_name: string;
+  item_summary: string;
+  pet_code_hint: string;
+  thickness_mm: number;
+  estimated_area_m2: number;
+  target_delivery_date: string | null;
+
+  contract_value_before_vat: number;
+  vat_pct: number;
+  contract_value_after_vat: number;
+  deposit_required_vnd: number;
+  paid_amount_vnd: number;
+  deposit_confirmed: boolean;
+  deposit_confirmed_by: string | null;
+  deposit_confirmed_at: string | null;
+  deposit_tx_ref: string | null;
+
+  current_gate: PipelineGate;
+  sale_ai_warnings: SaleAiWarning[];
+  survey_data: SurveyDataPayload;
+  survey_completed_by: string | null;
+  survey_completed_at: string | null;
+
+  linked_order_codes: string;
+  qs_project_id: string | null;
+
+  shipped_by: string | null;
+  shipped_at: string | null;
+  shipping_note: string;
+  shipping_photo_url: string | null;
+
+  accepted_by: string | null;
+  accepted_at: string | null;
+  acceptance_note: string;
+  acceptance_photo_url: string | null;
+
+  ar_last_reminded_at: string | null;
+  closed_at: string | null;
+
+  timeline_logs: PipelineTimelineEntry[];
+  notes: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ToolSupplyLog {
   id: string;
   item_id: string | null;

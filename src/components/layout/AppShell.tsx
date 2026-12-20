@@ -10,6 +10,7 @@ import {
   ClipboardList,
   FileCode2,
   FileSpreadsheet,
+  GitBranch,
   Home,
   LogOut,
   MoreHorizontal,
@@ -39,6 +40,14 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: "Việc tôi",
     group: "OPS",
     icon: Home,
+    roles: ["MANAGER", "QS", "ACCOUNTANT", "WAREHOUSE", "CNC", "GM"],
+  },
+  {
+    href: "/pipeline",
+    label: "Điều phối 8 Cổng",
+    shortLabel: "8 Cổng",
+    group: "QS",
+    icon: GitBranch,
     roles: ["MANAGER", "QS", "ACCOUNTANT", "WAREHOUSE", "CNC", "GM"],
   },
   {
@@ -101,6 +110,7 @@ const NAV_ITEMS: NavItem[] = [
 
 const PAGE_TITLES: Record<string, string> = {
   "/": "Không gian làm việc",
+  "/pipeline": "Điều phối 8 Cổng Toàn Công Ty & Radar Đòi Công Nợ",
   "/qs": "QS • Dự toán BOQ, Công thợ khoán & Sản xuất",
   "/dxf-checker": "Kiểm lỗi File DXF • Giá thành Xưởng • Bảng giá Lịch sử",
   "/orders": "Danh sách Lệnh Sản Xuất",

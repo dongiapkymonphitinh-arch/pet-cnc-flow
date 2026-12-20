@@ -86,7 +86,7 @@ function buildWebPushContent(body: TelegramNotifyPayload): {
       };
     case "CNC_COMPLETED":
       return {
-        roles: ["ACCOUNTANT", "MANAGER", "QS", "GM"],
+        roles: ["ACCOUNTANT", "MANAGER", "QS", "WAREHOUSE", "GM"],
         title: `Hoàn thành cắt CNC: ${body.orderCode}`,
         message: `${body.projectName} | Thực dùng: ${
           body.actualSheets ?? body.plannedSheets
