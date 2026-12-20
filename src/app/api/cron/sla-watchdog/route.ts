@@ -1,6 +1,7 @@
+import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { requireActiveProfile } from "@/lib/supabase/authGuard";
 import {
   buildDeterministicExecutiveReport,
   buildFactoryContextSummary,
@@ -22,23 +23,36 @@ function getServiceSupabase() {
   });
 }
 
+function timingSafeCompare(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 async function sendTelegramPlain(message: string): Promise<boolean> {
   const enabled = (process.env.TELEGRAM_ENABLED ?? "true").toLowerCase() !== "false";
   const token = (process.env.TELEGRAM_BOT_TOKEN ?? "").trim();
   const chatId = (process.env.TELEGRAM_CHAT_ID ?? "").trim();
   if (!enabled || !token || !chatId) return false;
 
-  const trimmed = message.length > 3700 ? message.slice(0, 3700) + "\n..." : message;
-  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: trimmed,
-      disable_web_page_preview: true,
-    }),
-  });
-  return res.ok;
+  try {
+    const trimmed = message.length > 3700 ? message.slice(0, 3700) + "\n..." : message;
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: trimmed,
+        disable_web_page_preview: true,
+      }),
+    });
+    return res.ok;
+  } catch (err) {
+    console.error("sendTelegramPlain error:", err);
+    return false;
+  }
 }
 
 async function runAutomation(
@@ -99,7 +113,7 @@ async function runAutomation(
     };
   }
 
-  const lines: string[] = ["🚨 CẢNH BÁO TỰ ĐỘNG PET-CNC FLOW"];
+  const lines: string[] = ["🚨 CẢNH BÁO TỰ ĐỘNG CVN FLOW"];
   if (breaches.length > 0) {
     lines.push(`\n⏱ Đang có ${breaches.length} điểm nghẽn / hạn giao gấp:`);
     for (const b of breaches.slice(0, 8)) {
@@ -122,35 +136,46 @@ async function runAutomation(
 
   const telegramSent = await sendTelegramPlain(lines.join("\n"));
 
-  const pushResult = await sendPushToRoles({
-    roles: ["MANAGER", "ACCOUNTANT", "WAREHOUSE", "CNC", "GM"],
-    title: `🚨 Cảnh báo xưởng: ${breaches.length} đơn chậm / ${criticalStock.length} mã PET thấp`,
-    body: breaches[0]
-      ? `${breaches[0].orderCode} (${breaches[0].targetRole}): ${breaches[0].message}`
-      : `Có ${criticalStock.length} mã PET tồn kho dưới mức tối thiểu.`,
-    url: "/ai-assistant",
-    tag: "sla-watchdog-daily",
-  });
+  let pushSent = 0;
+  try {
+    const pushResult = await sendPushToRoles({
+      roles: ["MANAGER", "QS", "ACCOUNTANT", "WAREHOUSE", "CNC", "GM"],
+      title: `Cảnh báo xưởng: ${breaches.length} đơn chậm / ${criticalStock.length} mã PET thấp`,
+      body: breaches[0]
+        ? `${breaches[0].orderCode} (${breaches[0].targetRole}): ${breaches[0].message}`
+        : `Có ${criticalStock.length} mã PET tồn kho dưới mức tối thiểu.`,
+      url: "/ai-assistant",
+      tag: "sla-watchdog-daily",
+    });
+    pushSent = pushResult.sent;
+  } catch (err) {
+    console.error("SLA Watchdog push failed:", err);
+  }
 
   return {
     mode: "sla-watchdog",
     breachesCount: breaches.length,
     criticalStockCount: criticalStock.length,
     telegramSent,
-    pushSent: pushResult.sent,
+    pushSent,
     breaches: breaches.slice(0, 10),
   };
 }
 
-// Vercel Cron gọi GET
+// Vercel Cron gọi GET (bắt buộc fail-closed khi thiếu CRON_SECRET)
 export async function GET(request: Request) {
   try {
     const cronSecret = (process.env.CRON_SECRET ?? "").trim();
-    if (cronSecret) {
-      const authHeader = request.headers.get("authorization");
-      if (authHeader !== `Bearer ${cronSecret}`) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      }
+    if (!cronSecret) {
+      return NextResponse.json(
+        { error: "CRON_SECRET chưa được cấu hình trên máy chủ." },
+        { status: 500 }
+      );
+    }
+
+    const authHeader = (request.headers.get("authorization") ?? "").trim();
+    if (!timingSafeCompare(authHeader, `Bearer ${cronSecret}`)) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const serviceSupabase = getServiceSupabase();
@@ -163,67 +188,66 @@ export async function GET(request: Request) {
     }
 
     const { searchParams } = new URL(request.url);
-    const mode = searchParams.get("mode") || "sla-watchdog";
+    const mode = searchParams.get("mode") === "weekly-report" ? "weekly-report" : "sla-watchdog";
 
     const [ordersRes, invRes, profilesRes] = await Promise.all([
       serviceSupabase
         .from("production_orders")
         .select("*")
-        .order("created_at", { ascending: false }),
+        .order("created_at", { ascending: false })
+        .limit(500),
       serviceSupabase.from("warehouse_inventory").select("*"),
       serviceSupabase.from("profiles").select("*"),
     ]);
 
-    const result = await runAutomation(
-      (ordersRes.data ?? []) as ProductionOrder[],
-      (invRes.data ?? []) as WarehouseInventory[],
-      (profilesRes.data ?? []) as Profile[],
-      mode
-    );
-
-    return NextResponse.json({ ok: true, ...result });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "Lỗi chạy SLA Watchdog.";
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
-}
-
-// Quản lý / Giám đốc bấm quét thủ công từ UI
-export async function POST(request: Request) {
-  try {
-    const supabase = await createSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Chưa đăng nhập." }, { status: 401 });
-    }
-
-    const { data: myProfile } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (!myProfile || !["MANAGER", "GM"].includes(myProfile.role)) {
-      return NextResponse.json(
-        { error: "Chỉ Quản lý hoặc Ban Giám Đốc được kích hoạt quét SLA." },
-        { status: 403 }
+    if (ordersRes.error || invRes.error || profilesRes.error) {
+      throw new Error(
+        ordersRes.error?.message ||
+          invRes.error?.message ||
+          profilesRes.error?.message ||
+          "Lỗi truy vấn dữ liệu Supabase."
       );
     }
 
+    const result = await runAutomation(
+      (ordersRes.data ?? []) as ProductionOrder[],
+      (invRes.data ?? []) as WarehouseInventory[],
+      (profilesRes.data ?? []) as Profile[],
+      mode
+    );
+
+    return NextResponse.json({ ok: true, ...result });
+  } catch (err) {
+    console.error("SLA watchdog GET error:", err);
+    return NextResponse.json({ error: "Lỗi chạy SLA Watchdog." }, { status: 500 });
+  }
+}
+
+// Quản lý bấm quét thủ công từ UI (GM là chế độ chỉ xem read-only nên không kích hoạt broadcast)
+export async function POST(request: Request) {
+  try {
+    const auth = await requireActiveProfile(
+      ["MANAGER"],
+      "Chỉ Quản lý / Kỹ thuật được kích hoạt quét & gửi cảnh báo SLA."
+    );
+    if (!auth.ok) return auth.response;
+
     const { searchParams } = new URL(request.url);
-    const mode = searchParams.get("mode") || "sla-watchdog";
+    const mode = searchParams.get("mode") === "weekly-report" ? "weekly-report" : "sla-watchdog";
 
     const [ordersRes, invRes, profilesRes] = await Promise.all([
-      supabase
+      auth.supabase
         .from("production_orders")
         .select("*")
-        .order("created_at", { ascending: false }),
-      supabase.from("warehouse_inventory").select("*"),
-      supabase.from("profiles").select("*"),
+        .order("created_at", { ascending: false })
+        .limit(500),
+      auth.supabase.from("warehouse_inventory").select("*"),
+      auth.supabase.from("profiles").select("*"),
     ]);
+
+    if (ordersRes.error || invRes.error || profilesRes.error) {
+      throw new Error("Không thể tải dữ liệu xưởng để quét SLA.");
+    }
 
     const result = await runAutomation(
       (ordersRes.data ?? []) as ProductionOrder[],
@@ -234,7 +258,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ok: true, ...result });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Lỗi kích hoạt quét SLA.";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    console.error("SLA watchdog POST error:", err);
+    return NextResponse.json({ error: "Lỗi kích hoạt quét SLA." }, { status: 500 });
   }
 }

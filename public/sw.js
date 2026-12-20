@@ -8,10 +8,10 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("push", (event) => {
   let payload = {
-    title: "PET-CNC Flow — Thông báo xưởng",
+    title: "CVN Flow — Thông báo xưởng",
     body: "Bạn có cập nhật mới trong quy trình sản xuất.",
     url: "/",
-    tag: "pet-cnc-notification",
+    tag: "cvn-flow-notification",
   };
 
   if (event.data) {
@@ -28,7 +28,7 @@ self.addEventListener("push", (event) => {
       body: payload.body,
       icon: "/icons/icon-192.png",
       badge: "/icons/icon-192.png",
-      tag: payload.tag || "pet-cnc-notification",
+      tag: payload.tag || "cvn-flow-notification",
       renotify: true,
       vibrate: [200, 100, 200],
       data: { url: payload.url || "/" },
@@ -38,24 +38,34 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || "/";
+  const targetUrl =
+    (event.notification.data && event.notification.data.url) || "/";
 
   event.waitUntil(
-    self.clients
-      .matchAll({ type: "window", includeUncontrolled: true })
-      .then((clientList) => {
-        for (const client of clientList) {
-          if ("focus" in client) {
-            if ("navigate" in client && targetUrl) {
-              void client.navigate(targetUrl);
+    (async () => {
+      const targetAbsolute = new URL(targetUrl, self.location.origin).href;
+      const clientList = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+
+      for (const client of clientList) {
+        if ("focus" in client) {
+          await client.focus();
+          if ("navigate" in client && client.url !== targetAbsolute) {
+            try {
+              await client.navigate(targetAbsolute);
+            } catch {
+              // Bỏ qua nếu iOS Safari hạn chế điều hướng
             }
-            return client.focus();
           }
+          return;
         }
-        if (self.clients.openWindow) {
-          return self.clients.openWindow(targetUrl);
-        }
-        return undefined;
-      })
+      }
+
+      if (self.clients.openWindow) {
+        await self.clients.openWindow(targetAbsolute);
+      }
+    })()
   );
 });

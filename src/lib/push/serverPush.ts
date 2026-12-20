@@ -27,6 +27,40 @@ export function isWebPushConfigured(): boolean {
   );
 }
 
+export function isValidPushEndpoint(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:") return false;
+    const host = u.hostname.toLowerCase();
+    // Chống SSRF tới địa chỉ nội bộ / metadata
+    if (
+      host === "localhost" ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      /^(127\.|10\.|192\.168\.|169\.254\.|0\.|\[::1\]|::1)/.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    // Chỉ cho phép các máy chủ Web Push chuẩn (FCM, Mozilla, Apple, Windows WNS, Edge, Opera)
+    const allowedSuffixes = [
+      "fcm.googleapis.com",
+      "android.googleapis.com",
+      "push.services.mozilla.com",
+      "push.apple.com",
+      "notify.windows.com",
+      "wns2.windows.com",
+      "push.samsungosp.com",
+      "push.web.opera.com",
+    ];
+    return allowedSuffixes.some(
+      (suffix) => host === suffix || host.endsWith(`.${suffix}`)
+    );
+  } catch {
+    return false;
+  }
+}
+
 function getServiceClient() {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").trim();
   const key = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim();
@@ -38,13 +72,19 @@ function getServiceClient() {
   });
 }
 
-function configureVapid() {
-  const pub = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? "").trim();
-  const priv = (process.env.VAPID_PRIVATE_KEY ?? "").trim();
-  const subject = (
-    process.env.VAPID_SUBJECT ?? "mailto:admin@petcnc.vn"
-  ).trim();
-  webpush.setVapidDetails(subject, pub, priv);
+function configureVapid(): boolean {
+  try {
+    const pub = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? "").trim();
+    const priv = (process.env.VAPID_PRIVATE_KEY ?? "").trim();
+    const subject = (
+      process.env.VAPID_SUBJECT ?? "mailto:admin@petcnc.vn"
+    ).trim();
+    webpush.setVapidDetails(subject, pub, priv);
+    return true;
+  } catch (err) {
+    console.error("VAPID configuration error:", err);
+    return false;
+  }
 }
 
 async function dispatchToSubscriptions(
@@ -53,7 +93,10 @@ async function dispatchToSubscriptions(
 ): Promise<{ sent: number; failed: number }> {
   if (subs.length === 0) return { sent: 0, failed: 0 };
 
-  configureVapid();
+  if (!configureVapid()) {
+    return { sent: 0, failed: subs.length };
+  }
+
   const supabase = getServiceClient();
   const bodyJson = JSON.stringify({
     title: payload.title,
@@ -68,6 +111,11 @@ async function dispatchToSubscriptions(
 
   await Promise.all(
     subs.map(async (sub) => {
+      if (!isValidPushEndpoint(sub.endpoint)) {
+        staleIds.push(sub.id);
+        failed += 1;
+        return;
+      }
       try {
         await webpush.sendNotification(
           {
@@ -114,10 +162,32 @@ export async function sendPushToRoles(options: {
     return { sent: 0, failed: 0, skipped: true };
   }
 
-  const { data } = await supabase
+  // Chỉ gửi cho nhân sự đang kích hoạt (is_active = true) và đúng vai trò hiện tại trong profiles
+  const { data: activeProfiles, error: profErr } = await supabase
+    .from("profiles")
+    .select("id")
+    .eq("is_active", true)
+    .in("role", options.roles);
+
+  if (profErr) {
+    console.error("sendPushToRoles profiles error:", profErr.message);
+    return { sent: 0, failed: 0 };
+  }
+
+  const activeUserIds = (activeProfiles ?? []).map((p) => p.id as string);
+  if (activeUserIds.length === 0) {
+    return { sent: 0, failed: 0 };
+  }
+
+  const { data, error: subErr } = await supabase
     .from("push_subscriptions")
     .select("id, endpoint, p256dh, auth")
-    .in("role", options.roles);
+    .in("user_id", activeUserIds);
+
+  if (subErr) {
+    console.error("sendPushToRoles subscriptions error:", subErr.message);
+    return { sent: 0, failed: 0 };
+  }
 
   return dispatchToSubscriptions((data ?? []) as StoredSubscription[], {
     title: options.title,
@@ -143,10 +213,15 @@ export async function sendPushToUser(options: {
     return { sent: 0, failed: 0, skipped: true };
   }
 
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("push_subscriptions")
     .select("id, endpoint, p256dh, auth")
     .eq("user_id", options.userId);
+
+  if (error) {
+    console.error("sendPushToUser error:", error.message);
+    return { sent: 0, failed: 0 };
+  }
 
   return dispatchToSubscriptions((data ?? []) as StoredSubscription[], {
     title: options.title,

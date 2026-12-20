@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -17,8 +17,13 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { notifyTelegram } from "@/lib/telegram";
+import { Modal } from "@/components/ui/Modal";
 import {
   PAYMENT_LABELS,
+  getTodayDateVN,
+  isSafeHttpUrl,
+  safeExternalUrl,
+  toVietnamDateString,
   type AuditLogEntry,
   type PaymentStatus,
   type ProductionOrder,
@@ -41,18 +46,13 @@ interface BatchLineDraft {
 }
 
 function generateSuggestedOrderCode(): string {
-  const now = new Date();
-  const yy = String(now.getFullYear()).slice(-2);
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const dd = String(now.getDate()).padStart(2, "0");
+  const ymd = getTodayDateVN().replace(/-/g, "").slice(2); // YYMMDD in VN timezone
   const rand = String(Math.floor(100 + Math.random() * 900));
-  return `LSX-${yy}${mm}${dd}-${rand}`;
+  return `LSX-${ymd}-${rand}`;
 }
 
 function getDefaultDueDate(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 3);
-  return d.toISOString().slice(0, 10);
+  return toVietnamDateString(new Date(Date.now() + 3 * 24 * 3600000));
 }
 
 export function OrderFormModal({
@@ -114,8 +114,52 @@ export function OrderFormModal({
   const [aiFileBase64, setAiFileBase64] = useState<string | null>(null);
   const [aiFileMime, setAiFileMime] = useState<string>("application/pdf");
   const [aiFileName, setAiFileName] = useState<string>("");
+  const [aiFileReading, setAiFileReading] = useState(false);
   const [aiParsing, setAiParsing] = useState(false);
   const [aiSummary, setAiSummary] = useState<string | null>(null);
+
+  // Đồng bộ lại state sạch sẽ mỗi khi mở modal mới hoặc đổi sang sửa đơn khác
+  useEffect(() => {
+    if (!isOpen) return;
+    if (editingOrder) {
+      setOrderCode(editingOrder.order_code);
+      setProjectName(editingOrder.project_name);
+      setContractCode(editingOrder.contract_code ?? "");
+      setPaymentStatus(editingOrder.payment_status);
+      setPetCode(editingOrder.pet_code);
+      setThicknessMm(editingOrder.thickness_mm);
+      setPlannedSheets(editingOrder.planned_sheets);
+      setDueDate(editingOrder.due_date);
+      setCadLink(editingOrder.cad_link ?? "");
+      setNotes(editingOrder.notes ?? "");
+      setUseCustomPet(
+        !inventory.some(
+          (i) =>
+            i.pet_code === editingOrder.pet_code &&
+            i.thickness_mm === editingOrder.thickness_mm
+        )
+      );
+    } else {
+      setOrderCode(generateSuggestedOrderCode());
+      setProjectName("");
+      setContractCode("");
+      setPaymentStatus("DEPOSIT_PAID");
+      setPetCode(inventory[0]?.pet_code ?? "PET-01");
+      setThicknessMm(inventory[0]?.thickness_mm ?? 9);
+      setPlannedSheets(10);
+      setDueDate(getDefaultDueDate());
+      setCadLink("");
+      setNotes("");
+      setUseCustomPet(inventory.length === 0);
+    }
+    setBatchItems([]);
+    setAiRawText("");
+    setAiFileBase64(null);
+    setAiFileName("");
+    setAiFileReading(false);
+    setAiSummary(null);
+    setError(null);
+  }, [isOpen, editingOrder?.id]);
 
   if (!isOpen) return null;
 
@@ -125,10 +169,11 @@ export function OrderFormModal({
     if (!file) {
       setAiFileBase64(null);
       setAiFileName("");
+      setAiFileReading(false);
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setError("File vượt quá 10MB, vui lòng chọn file PDF hoặc ảnh nhẹ hơn.");
+    if (file.size > 3.5 * 1024 * 1024) {
+      setError("File vượt quá 3.5MB, vui lòng nén nhẹ file PDF hoặc ảnh rồi thử lại.");
       return;
     }
     setError(null);
@@ -139,16 +184,28 @@ export function OrderFormModal({
         ? "application/pdf"
         : "image/jpeg");
     setAiFileMime(mime);
+    setAiFileReading(true);
     const reader = new FileReader();
     reader.onload = () => {
       const result = typeof reader.result === "string" ? reader.result : "";
       const base64 = result.includes(",") ? result.split(",")[1] : result;
       setAiFileBase64(base64);
+      setAiFileReading(false);
+    };
+    reader.onerror = () => {
+      setAiFileBase64(null);
+      setAiFileName("");
+      setAiFileReading(false);
+      setError("Không thể đọc file vừa chọn. Vui lòng thử lại.");
     };
     reader.readAsDataURL(file);
   };
 
   const handleAiParse = async () => {
+    if (aiFileReading) {
+      setError("Đang đọc file đính kèm, vui lòng đợi 1 giây rồi bấm lại.");
+      return;
+    }
     if (!aiRawText.trim() && !aiFileBase64) {
       setError(
         "Vui lòng dán tin nhắn Zalo hoặc chọn file PDF / Ảnh trước khi bấm AI."
@@ -165,15 +222,10 @@ export function OrderFormModal({
           text: aiRawText.trim(),
           fileBase64: aiFileBase64,
           fileMimeType: aiFileMime,
-          inventoryCatalog: inventory.map((i) => ({
-            pet_code: i.pet_code,
-            color_name: i.color_name,
-            thickness_mm: i.thickness_mm,
-            stock_sheets: i.stock_sheets,
-          })),
         }),
       });
-      const json = (await res.json()) as {
+      const rawText = await res.text();
+      let json: {
         ok?: boolean;
         error?: string;
         data?: {
@@ -193,7 +245,16 @@ export function OrderFormModal({
             line_note: string;
           }>;
         };
-      };
+      } = {};
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        throw new Error(
+          res.status === 413
+            ? "File đính kèm quá lớn. Vui lòng dùng file dưới 3.5MB."
+            : `Máy chủ trả về phản hồi không hợp lệ (${res.status}).`
+        );
+      }
       if (!res.ok || !json.ok || !json.data) {
         throw new Error(json.error || "Không thể trích xuất thông tin lệnh.");
       }
@@ -272,25 +333,29 @@ export function OrderFormModal({
   };
 
   const removeBatchItem = (uid: string) => {
-    setBatchItems((prev) => {
-      const next = prev.filter((r) => r.uid !== uid);
-      if (next.length === 1) {
-        const only = next[0];
-        setOrderCode(only.order_code);
-        setPetCode(only.pet_code);
-        setThicknessMm(only.thickness_mm);
-        setPlannedSheets(only.planned_sheets);
-        setUseCustomPet(
-          !inventory.some(
-            (i) =>
-              i.pet_code === only.pet_code &&
-              i.thickness_mm === only.thickness_mm
-          )
+    const next = batchItems.filter((r) => r.uid !== uid);
+    if (next.length === 1) {
+      const only = next[0];
+      setOrderCode(only.order_code);
+      setPetCode(only.pet_code);
+      setThicknessMm(only.thickness_mm);
+      setPlannedSheets(only.planned_sheets);
+      if (only.line_note && !notes.includes(only.line_note)) {
+        setNotes((prev) =>
+          prev.trim() ? `${prev.trim()} | ${only.line_note}` : only.line_note
         );
-        return [];
       }
-      return next;
-    });
+      setUseCustomPet(
+        !inventory.some(
+          (i) =>
+            i.pet_code === only.pet_code &&
+            i.thickness_mm === only.thickness_mm
+        )
+      );
+      setBatchItems([]);
+      return;
+    }
+    setBatchItems(next);
   };
 
   const addBatchItem = () => {
@@ -321,6 +386,10 @@ export function OrderFormModal({
       setError("Vui lòng chọn Hạn giao hàng.");
       return;
     }
+    if (cadLink.trim() && !isSafeHttpUrl(cadLink.trim())) {
+      setError("Link File CAD phải bắt đầu bằng https:// hoặc http://.");
+      return;
+    }
 
     // BATCH CREATE (nhiều mã tấm từ PDF / Grok)
     if (isBatchMode) {
@@ -339,6 +408,10 @@ export function OrderFormModal({
         }
         if (!r.pet_code) {
           setError(`Dòng ${r.order_code} chưa có Mã tấm PET.`);
+          return;
+        }
+        if (!Number.isInteger(r.thickness_mm) || r.thickness_mm <= 0) {
+          setError(`Độ dày (mm) của ${r.order_code} phải là số nguyên dương.`);
           return;
         }
         if (!Number.isInteger(r.planned_sheets) || r.planned_sheets <= 0) {
@@ -434,7 +507,11 @@ export function OrderFormModal({
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : "Không thể tạo hàng loạt lệnh.";
-        setError(msg);
+        if (msg.toLowerCase().includes("duplicate") || msg.includes("23505")) {
+          setError("Một trong các mã đơn trong danh sách bị trùng trên hệ thống.");
+        } else {
+          setError(msg);
+        }
       } finally {
         setSubmitting(false);
       }
@@ -453,6 +530,10 @@ export function OrderFormModal({
     }
     if (!normalizedPet) {
       setError("Vui lòng nhập Mã tấm PET.");
+      return;
+    }
+    if (!Number.isInteger(numericThick) || numericThick <= 0) {
+      setError("Độ dày tấm PET (mm) phải là số nguyên dương.");
       return;
     }
     if (!Number.isInteger(numericSheets) || numericSheets <= 0) {
@@ -598,12 +679,23 @@ export function OrderFormModal({
     }
   };
 
+  const validCadPreview = safeExternalUrl(cadLink);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      disableClose={submitting}
+      ariaLabel={
+        isEdit
+          ? `Chỉnh sửa lệnh ${editingOrder?.order_code}`
+          : "Tạo lệnh sản xuất mới"
+      }
+    >
       <div className="w-full max-w-3xl rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden my-auto">
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50">
           <div className="flex items-center gap-2.5">
-            <div className="h-9 w-9 rounded-xl bg-blue-600 text-white flex items-center justify-center">
+            <div className="h-9 w-9 rounded-xl bg-slate-900 text-white flex items-center justify-center">
               <FilePlus2 className="h-5 w-5" />
             </div>
             <div>
@@ -632,15 +724,15 @@ export function OrderFormModal({
           className="p-5 space-y-4 max-h-[82vh] overflow-y-auto"
         >
           {!isEdit && (
-            <div className="rounded-2xl border border-blue-200 bg-blue-50/70 overflow-hidden">
+            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 overflow-hidden">
               <button
                 type="button"
                 onClick={() => setAiOpen((v) => !v)}
-                className="w-full flex items-center justify-between px-4 py-2.5 text-xs sm:text-sm font-extrabold text-blue-900 hover:bg-blue-100/60"
+                className="w-full flex items-center justify-between px-4 py-2.5 text-xs sm:text-sm font-bold text-indigo-950 hover:bg-indigo-100/50"
               >
                 <span className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-blue-600" />
-                  ✨ Nạp file PDF (Grok Bot) / Ảnh / Tin nhắn Zalo để AI tự điền
+                  <Sparkles className="h-4 w-4 text-indigo-600" />
+                  Nạp file PDF (Grok Bot) / Ảnh / Tin nhắn Zalo để AI tự điền
                 </span>
                 {aiOpen ? (
                   <ChevronUp className="h-4 w-4" />
@@ -1081,12 +1173,12 @@ export function OrderFormModal({
                 placeholder="https://drive.google.com/..."
                 className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
-              {cadLink.trim() && (
+              {validCadPreview && (
                 <a
-                  href={cadLink.trim()}
+                  href={validCadPreview}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                 >
                   <ExternalLink className="h-4 w-4" />
                   Thử mở
@@ -1104,7 +1196,7 @@ export function OrderFormModal({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="VD: Cắt vát cạnh 45 độ, đóng kiện riêng theo từng tầng..."
-              className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
             />
           </div>
 
@@ -1118,14 +1210,14 @@ export function OrderFormModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+              className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100"
             >
               Hủy
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-60"
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-slate-800 disabled:opacity-60"
             >
               <Save className="h-4 w-4" />
               {submitting
@@ -1139,6 +1231,6 @@ export function OrderFormModal({
           </div>
         </form>
       </div>
-    </div>
+    </Modal>
   );
 }

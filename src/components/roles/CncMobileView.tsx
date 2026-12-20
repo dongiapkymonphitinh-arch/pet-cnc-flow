@@ -21,10 +21,13 @@ import { notifyTelegram } from "@/lib/telegram";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
 import { OverdueBadge } from "@/components/orders/OrderStatusBadge";
 import { PushNotificationToggle } from "@/components/notifications/PushNotificationToggle";
+import { OrderCardSkeleton } from "@/components/ui/Skeleton";
+import { Modal } from "@/components/ui/Modal";
 import {
   DEFECT_CATEGORY_LABELS,
   formatDateTimeVN,
   formatDateVN,
+  safeExternalUrl,
   type DefectCategory,
   type ProductionOrder,
 } from "@/lib/types";
@@ -45,6 +48,7 @@ export function CncMobileView() {
     profileMap,
     orders,
     inventory,
+    loading,
     upsertOrderLocal,
     refreshAll,
   } = useWorkspace();
@@ -211,19 +215,20 @@ export function CncMobileView() {
 
   return (
     <div className="max-w-2xl mx-auto space-y-5">
-      {/* Header Mobile/Tablet */}
-      <div className="rounded-2xl bg-sky-700 text-white p-4 sm:p-5 shadow-md">
+      {/* Clean Minimalist CNC Header */}
+      <div className="rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <div className="text-xs font-extrabold uppercase tracking-wider text-sky-200">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+              <Cpu className="h-3.5 w-3.5" />
               Bảng điều hành máy CNC
             </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold mt-0.5">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1.5 tracking-tight">
               Lệnh cần cắt CNC: {pendingCnc.length} đơn
             </h1>
           </div>
-          <div className="h-12 w-12 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
-            <Cpu className="h-7 w-7" />
+          <div className="h-12 w-12 rounded-2xl bg-sky-50 border border-sky-200/80 text-sky-600 flex items-center justify-center shrink-0">
+            <Cpu className="h-6 w-6" />
           </div>
         </div>
       </div>
@@ -231,7 +236,9 @@ export function CncMobileView() {
       <PushNotificationToggle variant="banner" />
 
       {/* Pending CNC Orders */}
-      {pendingCnc.length === 0 ? (
+      {loading && orders.length === 0 ? (
+        <OrderCardSkeleton count={2} />
+      ) : pendingCnc.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-2">
           <CheckCircle2 className="h-12 w-12 text-emerald-500 mx-auto" />
           <div className="text-lg font-extrabold text-slate-800">
@@ -250,21 +257,23 @@ export function CncMobileView() {
               ? profileMap[order.cnc_operator_id]?.full_name || "Thợ CNC"
               : null;
             const isBusy = busyId === order.id;
+            const safeCad = safeExternalUrl(order.cad_link);
+            const safePhoto = safeExternalUrl(order.warehouse_photo_url);
 
             return (
               <div
                 key={order.id}
-                className="rounded-3xl border-2 border-sky-300 bg-white p-4 sm:p-5 shadow-md space-y-4"
+                className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-sm space-y-4"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-lg font-extrabold text-slate-900">
                         {order.order_code}
                       </span>
                       <OverdueBadge order={order} />
                     </div>
-                    <p className="text-sm font-bold text-slate-700 mt-0.5">
+                    <p className="text-sm font-bold text-slate-700 mt-0.5 break-words">
                       {order.project_name}
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
@@ -275,8 +284,8 @@ export function CncMobileView() {
                   <button
                     type="button"
                     onClick={() => setAuditOrder(order)}
-                    className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100"
-                    aria-label="Xem chi tiết lệnh"
+                    className="h-12 w-12 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 flex items-center justify-center shrink-0"
+                    aria-label={`Xem chi tiết lệnh ${order.order_code}`}
                   >
                     <Eye className="h-5 w-5" />
                   </button>
@@ -284,15 +293,15 @@ export function CncMobileView() {
 
                 {/* Spec Banner */}
                 <div className="grid grid-cols-3 gap-2 rounded-2xl bg-slate-900 text-white p-3.5 items-center">
-                  <div className="col-span-2">
+                  <div className="col-span-2 min-w-0">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                       Vật tư cần cắt
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold mt-0.5">
+                    <div className="text-lg sm:text-2xl font-extrabold mt-0.5 break-words">
                       {order.pet_code} • {order.thickness_mm}mm
                     </div>
                     {colorName && (
-                      <div className="text-xs text-sky-300 font-semibold mt-0.5">
+                      <div className="text-xs text-sky-300 font-semibold mt-0.5 truncate">
                         {colorName}
                       </div>
                     )}
@@ -301,7 +310,7 @@ export function CncMobileView() {
                     <div className="text-[11px] font-semibold uppercase text-slate-400">
                       Số tấm
                     </div>
-                    <div className="text-3xl font-extrabold text-sky-400 leading-none mt-1">
+                    <div className="text-3xl font-extrabold text-sky-400 leading-none mt-1 tabular-nums">
                       {order.planned_sheets}
                     </div>
                     <div className="text-[11px] text-slate-300 font-semibold">
@@ -316,15 +325,15 @@ export function CncMobileView() {
                   </div>
                 )}
 
-                {order.warehouse_photo_url && (
+                {safePhoto && (
                   <a
-                    href={order.warehouse_photo_url}
+                    href={safePhoto}
                     target="_blank"
                     rel="noreferrer"
                     className="block rounded-xl overflow-hidden border border-slate-200 bg-slate-100"
                   >
                     <img
-                      src={order.warehouse_photo_url}
+                      src={safePhoto}
                       alt={`Ảnh kho giao ${order.order_code}`}
                       className="w-full h-36 object-cover"
                     />
@@ -332,12 +341,12 @@ export function CncMobileView() {
                 )}
 
                 {/* CAD Link Button */}
-                {order.cad_link ? (
+                {safeCad ? (
                   <a
-                    href={order.cad_link}
+                    href={safeCad}
                     target="_blank"
                     rel="noreferrer"
-                    className="touch-btn w-full min-h-[52px] rounded-2xl border-2 border-blue-600 bg-blue-50 hover:bg-blue-100 text-blue-800 font-extrabold text-base flex items-center justify-center gap-2"
+                    className="touch-btn w-full min-h-[52px] rounded-2xl border-2 border-slate-900 bg-slate-50 hover:bg-slate-100 text-slate-900 font-extrabold text-base flex items-center justify-center gap-2"
                   >
                     <ExternalLink className="h-5 w-5" />
                     MỞ FILE CAD / DXF FINAL
@@ -444,23 +453,29 @@ export function CncMobileView() {
       </div>
 
       {/* Touch-friendly Completion Modal */}
-      {completingOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-3 sm:p-4 overflow-y-auto">
-          <div className="w-full max-w-lg rounded-3xl bg-white shadow-2xl border border-slate-200 overflow-hidden my-auto">
-            <div className="flex items-center justify-between px-5 py-4 bg-emerald-600 text-white">
+      <Modal
+        open={Boolean(completingOrder)}
+        onClose={() => setCompletingOrder(null)}
+        disableClose={Boolean(completingOrder && busyId === completingOrder.id)}
+        ariaLabel="Chốt kết quả cắt CNC"
+      >
+        {completingOrder && (
+          <div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden my-auto">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50">
               <div>
-                <h3 className="text-lg font-extrabold">
+                <h3 className="text-lg font-extrabold text-slate-900">
                   Chốt kết quả cắt: {completingOrder.order_code}
                 </h3>
-                <p className="text-xs text-emerald-100">
+                <p className="text-xs text-slate-500">
                   {completingOrder.pet_code} ({completingOrder.thickness_mm}mm) — Kế hoạch:{" "}
-                  {completingOrder.planned_sheets} tấm
+                  <strong className="text-slate-900">{completingOrder.planned_sheets} tấm</strong>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setCompletingOrder(null)}
-                className="p-1.5 rounded-lg hover:bg-white/15"
+                className="p-2 rounded-xl text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                aria-label="Đóng"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -478,26 +493,32 @@ export function CncMobileView() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setActualSheets((v) => Math.max(0, v - 1))}
-                    className="h-14 w-14 rounded-2xl border-2 border-slate-300 bg-slate-100 flex items-center justify-center text-slate-800 active:scale-95"
+                    onClick={() => {
+                      const next = Math.max(1, actualSheets - 1);
+                      setActualSheets(next);
+                      setDefectSheets((d) => Math.min(d, next));
+                    }}
+                    className="h-14 w-14 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-slate-100 flex items-center justify-center text-slate-800 active:scale-95"
                     aria-label="Giảm 1 tấm thực tế"
                   >
                     <Minus className="h-6 w-6" />
                   </button>
                   <input
                     type="number"
-                    min={0}
+                    min={1}
                     required
                     value={actualSheets}
-                    onChange={(e) =>
-                      setActualSheets(Math.max(0, Number(e.target.value)))
-                    }
-                    className="flex-1 h-14 rounded-2xl border-2 border-slate-300 text-center text-2xl font-extrabold text-slate-900 focus:border-emerald-600 focus:outline-none"
+                    onChange={(e) => {
+                      const next = Math.max(1, Math.round(Number(e.target.value) || 1));
+                      setActualSheets(next);
+                      setDefectSheets((d) => Math.min(d, next));
+                    }}
+                    className="flex-1 h-14 rounded-2xl border border-slate-200 text-center text-2xl font-extrabold text-slate-900 focus:border-slate-900 focus:outline-none tabular-nums"
                   />
                   <button
                     type="button"
                     onClick={() => setActualSheets((v) => v + 1)}
-                    className="h-14 w-14 rounded-2xl border-2 border-slate-300 bg-slate-100 flex items-center justify-center text-slate-800 active:scale-95"
+                    className="h-14 w-14 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-slate-100 flex items-center justify-center text-slate-800 active:scale-95"
                     aria-label="Tăng 1 tấm thực tế"
                   >
                     <Plus className="h-6 w-6" />
@@ -580,7 +601,7 @@ export function CncMobileView() {
                         key={cat}
                         type="button"
                         onClick={() => setDefectCategory(cat)}
-                        className={`text-left rounded-xl border px-3 py-2.5 text-xs font-bold transition-all ${
+                        className={`min-h-[48px] text-left rounded-xl border px-3 py-2.5 text-xs font-bold transition-all ${
                           defectCategory === cat
                             ? "border-rose-600 bg-rose-600 text-white shadow-sm"
                             : "border-rose-200 bg-white text-slate-800 hover:border-rose-400"
@@ -606,14 +627,14 @@ export function CncMobileView() {
                 <button
                   type="button"
                   onClick={() => setCompletingOrder(null)}
-                  className="flex-1 h-12 rounded-2xl border border-slate-300 text-sm font-bold text-slate-700"
+                  className="flex-1 h-12 rounded-2xl border border-slate-200 text-sm font-bold text-slate-700 hover:bg-slate-50"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={busyId === completingOrder.id}
-                  className="flex-[2] h-12 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm sm:text-base font-extrabold shadow-md disabled:opacity-60"
+                  className="flex-[2] h-12 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm sm:text-base font-extrabold shadow-sm disabled:opacity-60"
                 >
                   {busyId === completingOrder.id
                     ? "Đang chốt dữ liệu..."
@@ -622,8 +643,8 @@ export function CncMobileView() {
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
       <AuditTrailModal
         order={auditOrder}

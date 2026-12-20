@@ -675,7 +675,7 @@ END $$;
 CREATE TABLE IF NOT EXISTS public.push_subscriptions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-  role text NOT NULL CHECK (role IN ('MANAGER', 'ACCOUNTANT', 'WAREHOUSE', 'CNC', 'GM')),
+  role text NOT NULL CHECK (role IN ('MANAGER', 'ACCOUNTANT', 'WAREHOUSE', 'CNC', 'GM', 'QS')),
   endpoint text NOT NULL UNIQUE,
   p256dh text NOT NULL,
   auth text NOT NULL,
@@ -695,18 +695,18 @@ ALTER TABLE public.push_subscriptions ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "push_subs_select_own" ON public.push_subscriptions;
 CREATE POLICY "push_subs_select_own" ON public.push_subscriptions
   FOR SELECT TO authenticated
-  USING (auth.uid() = user_id);
+  USING (auth.uid() = user_id AND public.get_my_role() IS NOT NULL);
 
 DROP POLICY IF EXISTS "push_subs_insert_own" ON public.push_subscriptions;
 CREATE POLICY "push_subs_insert_own" ON public.push_subscriptions
   FOR INSERT TO authenticated
-  WITH CHECK (auth.uid() = user_id);
+  WITH CHECK (auth.uid() = user_id AND role = public.get_my_role());
 
 DROP POLICY IF EXISTS "push_subs_update_own" ON public.push_subscriptions;
 CREATE POLICY "push_subs_update_own" ON public.push_subscriptions
   FOR UPDATE TO authenticated
-  USING (auth.uid() = user_id)
-  WITH CHECK (auth.uid() = user_id);
+  USING (auth.uid() = user_id AND public.get_my_role() IS NOT NULL)
+  WITH CHECK (auth.uid() = user_id AND role = public.get_my_role());
 
 DROP POLICY IF EXISTS "push_subs_delete_own" ON public.push_subscriptions;
 CREATE POLICY "push_subs_delete_own" ON public.push_subscriptions

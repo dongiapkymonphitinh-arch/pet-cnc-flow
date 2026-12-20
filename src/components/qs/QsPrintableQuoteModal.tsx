@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Printer, X } from "lucide-react";
 import {
   calcBoqLineTotals,
@@ -26,15 +27,48 @@ export function QsPrintableQuoteModal({
   financials,
   onClose,
 }: QsPrintableQuoteModalProps) {
-  return (
-    <div className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-sm overflow-y-auto p-3 sm:p-6">
-      <div className="mx-auto max-w-4xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.body.classList.add("printing-qs-quote");
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.body.classList.remove("printing-qs-quote");
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose]);
+
+  if (!mounted) return null;
+
+  const content = (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Báo giá ${project.quote_code}`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="qs-print-portal fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-sm overflow-y-auto p-3 sm:p-6"
+    >
+      <div className="qs-print-sheet mx-auto max-w-4xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
         {/* Action Bar (hidden when printing) */}
         <div className="no-print flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50">
-          <div className="text-sm font-bold text-slate-800">
+          <div className="text-sm font-bold text-slate-800 truncate pr-3">
             Xem trước Báo Giá / Bảng Khối Lượng BOQ — {project.quote_code}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => window.print()}
@@ -47,7 +81,7 @@ export function QsPrintableQuoteModal({
               type="button"
               onClick={onClose}
               className="p-2 rounded-xl text-slate-500 hover:bg-slate-200"
-              aria-label="Đóng"
+              aria-label="Đóng xem trước báo giá"
             >
               <X className="h-4 w-4" />
             </button>
@@ -55,7 +89,7 @@ export function QsPrintableQuoteModal({
         </div>
 
         {/* Printable A4 Sheet */}
-        <div className="p-6 sm:p-10 space-y-6 text-slate-900">
+        <div className="p-6 sm:p-10 print:p-0 space-y-6 text-slate-900">
           {/* Header CVN Acoustics */}
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-5 border-b-2 border-slate-900">
             <div className="flex items-center gap-3">
@@ -87,12 +121,19 @@ export function QsPrintableQuoteModal({
               BẢNG BÁO GIÁ & BÓC TÁCH KHỐI LƯỢNG (BOQ)
             </h1>
             <div className="text-xs text-slate-500 font-medium">
-              Số báo giá: <strong className="text-slate-900">{project.quote_code}</strong> • Ngày lập:{" "}
-              <strong className="text-slate-900">{formatDateVN(project.created_at)}</strong>
+              Số báo giá:{" "}
+              <strong className="text-slate-900">{project.quote_code}</strong> •
+              Ngày lập:{" "}
+              <strong className="text-slate-900">
+                {formatDateVN(project.created_at)}
+              </strong>
               {project.contract_code ? (
                 <>
                   {" "}
-                  • Số HĐ: <strong className="text-slate-900">{project.contract_code}</strong>
+                  • Số HĐ:{" "}
+                  <strong className="text-slate-900">
+                    {project.contract_code}
+                  </strong>
                 </>
               ) : null}
             </div>
@@ -111,7 +152,9 @@ export function QsPrintableQuoteModal({
             {project.customer_phone && (
               <div>
                 <span className="text-slate-500">Điện thoại: </span>
-                <strong className="text-slate-900">{project.customer_phone}</strong>
+                <strong className="text-slate-900">
+                  {project.customer_phone}
+                </strong>
               </div>
             )}
             {project.site_address && (
@@ -123,7 +166,7 @@ export function QsPrintableQuoteModal({
           </div>
 
           {/* BOQ Table */}
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto print:overflow-visible">
             <table className="w-full border-collapse text-xs sm:text-sm">
               <thead>
                 <tr className="bg-slate-900 text-white text-left">
@@ -139,6 +182,14 @@ export function QsPrintableQuoteModal({
               <tbody className="divide-y divide-slate-200 border-b border-slate-300">
                 {items.map((item, idx) => {
                   const { linePrice } = calcBoqLineTotals(item);
+                  const cleanColor =
+                    item.color_name && !/^MAT-[ABC]$/i.test(item.color_name.trim())
+                      ? item.color_name.trim()
+                      : "";
+                  const cleanNote = (item.note || "")
+                    .replace(/\bMAT-[ABC]\b\s*•?\s*/gi, "")
+                    .trim();
+
                   return (
                     <tr key={item.id || idx}>
                       <td className="px-3 py-2.5 text-center text-slate-500">
@@ -153,10 +204,10 @@ export function QsPrintableQuoteModal({
                             <span>
                               Dày {item.thickness_mm || 9}mm
                               {item.area_m2 > 0 ? ` • DT: ${item.area_m2}m²` : ""}
-                              {item.color_name ? ` • ${item.color_name}` : ""}
+                              {cleanColor ? ` • ${cleanColor}` : ""}
                             </span>
                           )}
-                          {item.note ? ` ${item.note}` : ""}
+                          {cleanNote ? ` ${cleanNote}` : ""}
                         </div>
                       </td>
                       <td className="px-3 py-2.5 text-center font-bold text-slate-700">
@@ -180,7 +231,7 @@ export function QsPrintableQuoteModal({
           </div>
 
           {/* Totals */}
-          <div className="flex justify-end">
+          <div className="print-keep-together flex justify-end">
             <div className="w-full sm:w-80 space-y-2 text-sm">
               <div className="flex justify-between text-slate-600">
                 <span>Cộng trước chiết khấu:</span>
@@ -212,14 +263,16 @@ export function QsPrintableQuoteModal({
           </div>
 
           {project.notes && (
-            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-700">
-              <span className="font-bold text-slate-900">Ghi chú & Điều khoản: </span>
+            <div className="print-keep-together rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-700">
+              <span className="font-bold text-slate-900">
+                Ghi chú & Điều khoản:{" "}
+              </span>
               {project.notes}
             </div>
           )}
 
           {/* Signatures */}
-          <div className="grid grid-cols-2 gap-8 pt-6 text-center text-xs">
+          <div className="print-keep-together grid grid-cols-2 gap-8 pt-6 text-center text-xs">
             <div>
               <div className="font-bold uppercase text-slate-900">
                 ĐẠI DIỆN KHÁCH HÀNG
@@ -231,7 +284,9 @@ export function QsPrintableQuoteModal({
               <div className="font-bold uppercase text-slate-900">
                 CÔNG TY TNHH VIỆT NAM LÂU ĐÀI
               </div>
-              <div className="text-slate-500 mt-0.5">(Bộ phận QS / Kinh doanh)</div>
+              <div className="text-slate-500 mt-0.5">
+                (Bộ phận QS / Kinh doanh)
+              </div>
               <div className="h-16" />
             </div>
           </div>
@@ -239,4 +294,6 @@ export function QsPrintableQuoteModal({
       </div>
     </div>
   );
+
+  return createPortal(content, document.body);
 }

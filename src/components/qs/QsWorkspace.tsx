@@ -41,8 +41,13 @@ export function QsWorkspace() {
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<QsProjectStatus | "ALL">("ALL");
-  const [selectedProject, setSelectedProject] = useState<QsProject | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+
+  const selectedProject = useMemo(
+    () => qsProjects.find((p) => p.id === selectedProjectId) ?? null,
+    [qsProjects, selectedProjectId]
+  );
 
   const enrichedProjects = useMemo(() => {
     return qsProjects.map((project) => {
@@ -61,8 +66,11 @@ export function QsWorkspace() {
     let totalRevBeforeVat = 0;
     let totalActualProfit = 0;
 
+    let activeProjectCount = 0;
+
     for (const row of enrichedProjects) {
       if (row.project.status === "CANCELLED") continue;
+      activeProjectCount += 1;
       totalContract += row.fin.revenueAfterVat || row.project.total_revenue_after_vat;
       totalPaid += row.fin.totalPaid;
       totalRemaining += row.fin.remainingDebt;
@@ -76,6 +84,7 @@ export function QsWorkspace() {
         : 0;
 
     return {
+      activeProjectCount,
       totalContract,
       totalPaid,
       totalRemaining,
@@ -133,10 +142,10 @@ export function QsWorkspace() {
           <button
             type="button"
             onClick={() => {
-              setSelectedProject(null);
+              setSelectedProjectId(null);
               setModalOpen(true);
             }}
-            className="touch-btn inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 hover:bg-blue-600 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm transition-colors"
+            className="touch-btn inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm transition-colors"
           >
             <FilePlus2 className="h-4 w-4" />
             Tạo Báo giá / Dự án QS
@@ -157,7 +166,7 @@ export function QsWorkspace() {
             {formatVnd(portfolioKpis.totalContract)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            {qsProjects.length} hồ sơ dự án
+            {portfolioKpis.activeProjectCount} hồ sơ đang hoạt động
           </div>
         </div>
 
@@ -210,7 +219,17 @@ export function QsWorkspace() {
       {/* Filter & Search Bar */}
       <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
         <div className="flex flex-wrap items-center gap-1.5">
-          {(["ALL", "DRAFT", "QUOTED", "APPROVED", "IN_PRODUCTION", "SETTLED"] as const).map(
+          {(
+            [
+              "ALL",
+              "DRAFT",
+              "QUOTED",
+              "APPROVED",
+              "IN_PRODUCTION",
+              "SETTLED",
+              "CANCELLED",
+            ] as const
+          ).map(
             (st) => (
               <button
                 key={st}
@@ -256,13 +275,13 @@ export function QsWorkspace() {
             <button
               type="button"
               onClick={() => {
-                setSelectedProject(null);
+                setSelectedProjectId(null);
                 setModalOpen(true);
               }}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-600"
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-800"
             >
               <FilePlus2 className="h-4 w-4" />
-              + Tạo Báo giá QS đầu tiên
+              Tạo Báo giá QS đầu tiên
             </button>
           )}
         </div>
@@ -271,11 +290,20 @@ export function QsWorkspace() {
           {filtered.map(({ project, linked, fin }) => (
             <div
               key={project.id}
+              role="button"
+              tabIndex={0}
               onClick={() => {
-                setSelectedProject(project);
+                setSelectedProjectId(project.id);
                 setModalOpen(true);
               }}
-              className="group cursor-pointer rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-400 hover:shadow-md transition-all"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setSelectedProjectId(project.id);
+                  setModalOpen(true);
+                }
+              }}
+              className="group cursor-pointer rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-400 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-slate-900/20 transition-all"
             >
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div className="space-y-1.5 min-w-0 flex-1">
@@ -374,7 +402,7 @@ export function QsWorkspace() {
           project={selectedProject}
           onClose={() => {
             setModalOpen(false);
-            setSelectedProject(null);
+            setSelectedProjectId(null);
           }}
         />
       )}

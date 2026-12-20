@@ -33,6 +33,7 @@ import {
 import {
   STATUS_LABELS,
   formatDateVN,
+  safeExternalUrl,
   type OrderStatus,
   type ProductionOrder,
   type UserRole,
@@ -154,10 +155,10 @@ export function ManagerWorkspace() {
           <button
             type="button"
             onClick={handleOpenCreate}
-            className="touch-btn inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-blue-600 transition-colors"
+            className="touch-btn inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 sm:px-5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-slate-800 transition-colors"
           >
             <FilePlus2 className="h-4 w-4" />
-            + Tạo Lệnh SX
+            Tạo Lệnh SX
           </button>
         </div>
       </div>
@@ -538,9 +539,9 @@ export function ManagerWorkspace() {
 
                   {/* Quick Actions */}
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {order.cad_link && (
+                    {safeExternalUrl(order.cad_link) && (
                       <a
-                        href={order.cad_link}
+                        href={safeExternalUrl(order.cad_link)!}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"

@@ -15,7 +15,7 @@ export default function DashboardPage() {
   ) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
-        Báo cáo tổng hợp chỉ dành cho Ban Giám Đốc, Quản lý và Kế toán.
+        Báo cáo điều hành chỉ dành cho Ban Giám Đốc, Quản lý, Kỹ sư QS và Kế toán.
       </div>
     );
   }

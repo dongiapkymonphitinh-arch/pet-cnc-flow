@@ -28,9 +28,11 @@ import {
 import {
   PAYMENT_LABELS,
   formatDateVN,
+  safeExternalUrl,
   type PaymentStatus,
   type ProductionOrder,
 } from "@/lib/types";
+import { Modal } from "@/components/ui/Modal";
 
 export function AccountantWorkspace() {
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
@@ -244,14 +246,16 @@ export function AccountantWorkspace() {
             {pendingOrders.map((order) => {
               const currentStock = getStockForOrder(order);
               const enoughStock = currentStock >= order.planned_sheets;
-              const coveragePct =
+              const remainingAfter = Math.max(0, currentStock - order.planned_sheets);
+              const remainingPct =
                 currentStock > 0
-                  ? Math.min(100, Math.round((order.planned_sheets / currentStock) * 100))
-                  : 100;
+                  ? Math.min(100, Math.round((remainingAfter / currentStock) * 100))
+                  : 0;
+              const safeCad = safeExternalUrl(order.cad_link);
               return (
                 <div
                   key={order.id}
-                  className="rounded-2xl border border-violet-200 border-l-4 border-l-violet-600 bg-white p-4 sm:p-5 shadow-sm space-y-3"
+                  className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-3"
                 >
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                     <div className="space-y-2 min-w-0 flex-1">
@@ -318,19 +322,19 @@ export function AccountantWorkspace() {
                             className={`h-full rounded-full transition-all ${
                               enoughStock ? "bg-emerald-500" : "bg-rose-600"
                             }`}
-                            style={{ width: `${coveragePct}%` }}
+                            style={{ width: `${enoughStock ? Math.max(6, remainingPct) : 100}%` }}
                           />
                         </div>
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {order.cad_link && (
+                      {safeCad && (
                         <a
-                          href={order.cad_link}
+                          href={safeCad}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
                         >
                           <ExternalLink className="h-4 w-4" />
                           CAD
@@ -446,8 +450,13 @@ export function AccountantWorkspace() {
       </section>
 
       {/* Approve Modal */}
-      {approvingOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+      <Modal
+        open={Boolean(approvingOrder)}
+        onClose={() => setApprovingOrder(null)}
+        disableClose={busy}
+        ariaLabel="Xác nhận duyệt xuất kho"
+      >
+        {approvingOrder && (
           <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 bg-emerald-50 border-b border-emerald-200">
               <h3 className="text-base font-extrabold text-emerald-900">
@@ -456,7 +465,8 @@ export function AccountantWorkspace() {
               <button
                 type="button"
                 onClick={() => setApprovingOrder(null)}
-                className="p-1 text-emerald-700 hover:bg-emerald-100 rounded-lg"
+                className="p-1.5 text-emerald-700 hover:bg-emerald-100 rounded-lg"
+                aria-label="Đóng"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -483,7 +493,7 @@ export function AccountantWorkspace() {
                 <select
                   value={paymentStatus}
                   onChange={(e) => setPaymentStatus(e.target.value as PaymentStatus)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-semibold text-slate-900 bg-white"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold text-slate-900 bg-white focus:border-slate-900 focus:outline-none"
                 >
                   {(Object.keys(PAYMENT_LABELS) as PaymentStatus[]).map((k) => (
                     <option key={k} value={k}>
@@ -514,7 +524,7 @@ export function AccountantWorkspace() {
                   value={approveNote}
                   onChange={(e) => setApproveNote(e.target.value)}
                   placeholder="VD: Đã thu tạm ứng 50% theo UNC ngày 11/12"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
                 />
               </div>
 
@@ -522,7 +532,7 @@ export function AccountantWorkspace() {
                 <button
                   type="button"
                   onClick={() => setApprovingOrder(null)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   Hủy
                 </button>
@@ -536,12 +546,17 @@ export function AccountantWorkspace() {
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
       {/* Reject Modal */}
-      {rejectingOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+      <Modal
+        open={Boolean(rejectingOrder)}
+        onClose={() => setRejectingOrder(null)}
+        disableClose={busy}
+        ariaLabel="Từ chối lệnh sản xuất"
+      >
+        {rejectingOrder && (
           <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 bg-rose-50 border-b border-rose-200">
               <h3 className="text-base font-extrabold text-rose-900">
@@ -550,7 +565,8 @@ export function AccountantWorkspace() {
               <button
                 type="button"
                 onClick={() => setRejectingOrder(null)}
-                className="p-1 text-rose-700 hover:bg-rose-100 rounded-lg"
+                className="p-1.5 text-rose-700 hover:bg-rose-100 rounded-lg"
+                aria-label="Đóng"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -566,14 +582,14 @@ export function AccountantWorkspace() {
                   value={rejectReason}
                   onChange={(e) => setRejectReason(e.target.value)}
                   placeholder="VD: Khách chưa chuyển tạm ứng đợt 1 / Sai số lượng tấm so với hợp đồng..."
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-rose-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-rose-500 focus:outline-none"
                 />
               </div>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setRejectingOrder(null)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   Hủy
                 </button>
@@ -587,8 +603,8 @@ export function AccountantWorkspace() {
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
       <AuditTrailModal
         order={auditOrder}

@@ -11,6 +11,7 @@ import {
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { OrderFormModal } from "@/components/orders/OrderFormModal";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 import {
   OrderStatusBadge,
   OverdueBadge,
@@ -19,6 +20,7 @@ import {
 import {
   STATUS_LABELS,
   formatDateVN,
+  safeExternalUrl,
   type OrderStatus,
   type ProductionOrder,
 } from "@/lib/types";
@@ -31,7 +33,8 @@ export default function OrdersPage() {
   const [editingOrder, setEditingOrder] = useState<ProductionOrder | null>(null);
   const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
 
-  const isManager = currentProfile.role === "MANAGER";
+  const canCreateOrders =
+    currentProfile.role === "MANAGER" || currentProfile.role === "QS";
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -59,37 +62,39 @@ export default function OrdersPage() {
           </p>
         </div>
 
-        {isManager && (
+        {canCreateOrders && (
           <button
             type="button"
             onClick={() => {
               setEditingOrder(null);
               setFormOpen(true);
             }}
-            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-700"
+            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-slate-800 transition-colors"
           >
             <FilePlus2 className="h-4 w-4" />
-            + Tạo Lệnh Sản Xuất
+            Tạo Lệnh Sản Xuất
           </button>
         )}
       </div>
 
       {/* Filter Bar */}
-      <div className="flex flex-col sm:flex-row gap-3 bg-white p-3.5 rounded-2xl border border-slate-200">
+      <div className="flex flex-col sm:flex-row gap-3 bg-white p-3.5 rounded-2xl border border-slate-200/80">
         <div className="relative flex-1">
           <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
+            aria-label="Tìm kiếm lệnh sản xuất"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Tìm mã đơn, công trình, mã PET, hợp đồng..."
-            className="w-full rounded-xl border border-slate-300 pl-10 pr-4 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+            className="w-full rounded-xl border border-slate-200 pl-10 pr-4 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
           />
         </div>
         <select
+          aria-label="Lọc theo trạng thái lệnh"
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value as OrderStatus | "ALL")}
-          className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 bg-white"
+          className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-800 bg-white focus:border-slate-900 focus:outline-none"
         >
           <option value="ALL">Tất cả trạng thái</option>
           {(Object.keys(STATUS_LABELS) as OrderStatus[]).map((st) => (
@@ -118,8 +123,8 @@ export default function OrdersPage() {
           <tbody className="divide-y divide-slate-100">
             {loading && orders.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
-                  Đang tải dữ liệu...
+                <td colSpan={8} className="p-4">
+                  <TableSkeleton rows={5} />
                 </td>
               </tr>
             ) : filtered.length === 0 ? (
@@ -131,8 +136,11 @@ export default function OrdersPage() {
             ) : (
               filtered.map((o) => {
                 const canEdit =
-                  isManager &&
-                  (o.status === "PENDING_ACCOUNTANT" || o.status === "REJECTED");
+                  (o.status === "PENDING_ACCOUNTANT" || o.status === "REJECTED") &&
+                  (currentProfile.role === "MANAGER" ||
+                    (currentProfile.role === "QS" &&
+                      o.created_by === currentProfile.id));
+                const safeCad = safeExternalUrl(o.cad_link);
                 const cncName = o.cnc_operator_id
                   ? profileMap[o.cnc_operator_id]?.full_name || "—"
                   : "—";
@@ -183,11 +191,12 @@ export default function OrdersPage() {
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
-                        {o.cad_link && (
+                        {safeCad && (
                           <a
-                            href={o.cad_link}
+                            href={safeCad}
                             target="_blank"
                             rel="noreferrer"
+                            aria-label={`Mở file CAD lệnh ${o.order_code}`}
                             className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
@@ -196,6 +205,7 @@ export default function OrdersPage() {
                         {canEdit && (
                           <button
                             type="button"
+                            aria-label={`Sửa lệnh ${o.order_code}`}
                             onClick={() => {
                               setEditingOrder(o);
                               setFormOpen(true);
@@ -223,7 +233,7 @@ export default function OrdersPage() {
         </table>
       </div>
 
-      {isManager && formOpen && (
+      {canCreateOrders && formOpen && (
         <OrderFormModal
           isOpen={formOpen}
           editingOrder={editingOrder}

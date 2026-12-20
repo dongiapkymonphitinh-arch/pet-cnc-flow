@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { callGemini, isGeminiConfigured, type GeminiContentPart } from "@/lib/ai/gemini";
+import { requireActiveProfile } from "@/lib/supabase/authGuard";
+import {
+  callGemini,
+  isGeminiConfigured,
+  safeParseGeminiJson,
+  type GeminiContentPart,
+} from "@/lib/ai/gemini";
 import { calcSheetsFromArea, STANDARD_PET_SHEET_AREA_M2 } from "@/lib/qs/calculations";
 import type { QsItemCategory } from "@/lib/types";
 
@@ -31,12 +36,23 @@ interface ParsedQsOutput {
   items: ParsedBoqItem[];
 }
 
+const ALLOWED_MIME_TYPES = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+]);
+
+const MAX_TEXT_LENGTH = 20000;
+const MAX_BASE64_LENGTH = 6_000_000;
+
 function fallbackParseQs(text: string): ParsedQsOutput {
   const clean = text.trim();
   const areaMatch = clean.match(/(\d+(?:[.,]\d+)?)\s*(?:m2|m²|mét vuông)/i);
-  const area = areaMatch ? Number(areaMatch[1].replace(",", ".")) : 20;
+  const area = areaMatch ? Math.max(0.1, Number(areaMatch[1].replace(",", "."))) : 20;
   const thickMatch = clean.match(/(\d{1,2})\s*mm/i);
-  const thick = thickMatch ? Number(thickMatch[1]) : 9;
+  const thick = thickMatch ? Math.max(1, Number(thickMatch[1])) : 9;
   const petMatch = clean.match(/\b(PET[-\s]?\d{1,3}|BS\d{2,4}|CVBP\d{2,4})\b/i);
   const petCode = petMatch ? petMatch[1].toUpperCase().replace(/\s+/, "-") : "BS010";
   const sheets = calcSheetsFromArea(area, 10, STANDARD_PET_SHEET_AREA_M2);
@@ -61,8 +77,8 @@ function fallbackParseQs(text: string): ParsedQsOutput {
         estimated_sheets: sheets,
         unit: "tấm",
         quantity: sheets,
-        unit_cost: 450000,
-        unit_price: 750000,
+        unit_cost: 500000,
+        unit_price: 850000,
         note: "Khổ chuẩn 1200x2400mm (2.88m²/tấm)",
       },
       {
@@ -74,10 +90,10 @@ function fallbackParseQs(text: string): ParsedQsOutput {
         area_m2: area,
         waste_pct: 0,
         estimated_sheets: 0,
-        unit: "m²",
-        quantity: area,
-        unit_cost: 45000,
-        unit_price: 90000,
+        unit: "tấm",
+        quantity: sheets,
+        unit_cost: 150000,
+        unit_price: 255000,
         note: "",
       },
     ],
@@ -86,37 +102,27 @@ function fallbackParseQs(text: string): ParsedQsOutput {
 
 export async function POST(request: Request) {
   try {
-    const supabase = await createSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const auth = await requireActiveProfile(
+      ["QS", "MANAGER"],
+      "Chỉ Kỹ sư QS hoặc Quản lý được sử dụng AI bóc tách khối lượng."
+    );
+    if (!auth.ok) return auth.response;
 
-    if (!user) {
-      return NextResponse.json({ error: "Chưa đăng nhập." }, { status: 401 });
+    const body = (await request.json().catch(() => null)) as {
+      text?: unknown;
+      fileBase64?: unknown;
+      fileMimeType?: unknown;
+    } | null;
+
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Dữ liệu gửi lên không hợp lệ." }, { status: 400 });
     }
 
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (!profile || !["QS", "MANAGER"].includes(profile.role)) {
-      return NextResponse.json(
-        { error: "Chỉ Kỹ sư QS hoặc Quản lý được sử dụng AI bóc tách khối lượng." },
-        { status: 403 }
-      );
-    }
-
-    const body = (await request.json()) as {
-      text?: string;
-      fileBase64?: string;
-      fileMimeType?: string;
-    };
-
-    const text = (body.text ?? "").trim();
-    const fileBase64 = (body.fileBase64 ?? "").trim();
-    const fileMimeType = (body.fileMimeType ?? "application/pdf").trim();
+    const text = String(body.text ?? "").trim();
+    const fileBase64 = String(body.fileBase64 ?? "").trim();
+    const fileMimeType = String(body.fileMimeType ?? "application/pdf")
+      .trim()
+      .toLowerCase();
 
     if (!text && !fileBase64) {
       return NextResponse.json(
@@ -125,10 +131,32 @@ export async function POST(request: Request) {
       );
     }
 
+    if (text.length > MAX_TEXT_LENGTH) {
+      return NextResponse.json(
+        { error: "Nội dung văn bản quá dài (tối đa 20.000 ký tự)." },
+        { status: 400 }
+      );
+    }
+
+    if (fileBase64) {
+      if (fileBase64.length > MAX_BASE64_LENGTH) {
+        return NextResponse.json(
+          { error: "File PDF/Ảnh quá lớn (tối đa 3.5MB). Vui lòng nén nhỏ file rồi thử lại." },
+          { status: 413 }
+        );
+      }
+      if (!ALLOWED_MIME_TYPES.has(fileMimeType)) {
+        return NextResponse.json(
+          { error: "Định dạng file không hỗ trợ. Chỉ nhận PDF, JPG, PNG, WEBP." },
+          { status: 400 }
+        );
+      }
+    }
+
     if (!isGeminiConfigured()) {
       if (fileBase64 && !text) {
         return NextResponse.json(
-          { error: "Cần GEMINI_API_KEY để đọc file PDF / Ảnh bản vẽ." },
+          { error: "Chức năng đọc file PDF / Ảnh bản vẽ hiện chưa được kích hoạt AI trên máy chủ." },
           { status: 400 }
         );
       }
@@ -144,10 +172,10 @@ Nhiệm vụ: Đọc tin nhắn Zalo / PDF / Ảnh bảng khối lượng hoặc
 
 Quy tắc tính toán:
 - Với hạng mục category = "PET_PANEL":
-  - Nếu khách cho diện tích m² (area_m2), mặc định waste_pct = 10 (%) và tính estimated_sheets = CEIL(area_m2 * (1 + waste_pct/100) / 2.88).
+  - Nếu khách cho diện tích m² (area_m2), mặc định waste_pct = 15 (%) và tính estimated_sheets = CEIL(area_m2 * (1 + waste_pct/100) / 2.88).
   - Nếu khách đã cho sẵn số tấm (VD: 15 tấm), đặt estimated_sheets = 15, area_m2 = ROUND(15 * 2.88, 2).
   - Đặt unit = "tấm", quantity = estimated_sheets.
-  - Nếu không ghi giá, gợi ý giá tham khảo hợp lý thị trường VN (VD tấm 9mm vốn ~420000 / bán ~720000; 12mm vốn ~550000 / bán ~920000).
+  - Nếu không ghi giá, gợi ý giá tham khảo chuẩn CVN (vốn ~500000 / bán ~850000 cho 9mm; vốn ~650000 / bán ~1100000 cho 12mm).
 - Nếu có yêu cầu cắt CNC, vát cạnh, lắp đặt, keo dán: tách thêm dòng "CNC_SERVICE", "INSTALLATION", "ACCESSORY" tương ứng.
 
 Trả về JSON hợp lệ theo schema (không kèm markdown):
@@ -167,12 +195,12 @@ Trả về JSON hợp lệ theo schema (không kèm markdown):
       "color_name": "Tên màu nếu có",
       "thickness_mm": 9,
       "area_m2": 25.5,
-      "waste_pct": 10,
-      "estimated_sheets": 10,
+      "waste_pct": 15,
+      "estimated_sheets": 11,
       "unit": "tấm",
-      "quantity": 10,
-      "unit_cost": 450000,
-      "unit_price": 750000,
+      "quantity": 11,
+      "unit_cost": 500000,
+      "unit_price": 850000,
       "note": ""
     }
   ]
@@ -189,7 +217,7 @@ Trả về JSON hợp lệ theo schema (không kèm markdown):
     if (fileBase64) {
       parts.push({
         inlineData: {
-          mimeType: fileMimeType,
+          mimeType: fileMimeType === "image/jpg" ? "image/jpeg" : fileMimeType,
           data: fileBase64,
         },
       });
@@ -202,7 +230,7 @@ Trả về JSON hợp lệ theo schema (không kèm markdown):
       temperature: 0.15,
     });
 
-    const parsed = JSON.parse(raw) as ParsedQsOutput;
+    const parsed = safeParseGeminiJson<Record<string, unknown>>(raw);
     const validCats: QsItemCategory[] = [
       "PET_PANEL",
       "CNC_SERVICE",
@@ -211,38 +239,49 @@ Trả về JSON hợp lệ theo schema (không kèm markdown):
       "OTHER",
     ];
 
-    const items: ParsedBoqItem[] = (Array.isArray(parsed.items) ? parsed.items : [])
-      .filter((it) => it && it.item_name)
+    const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+    const items: ParsedBoqItem[] = rawItems
+      .filter(
+        (it): it is Record<string, unknown> =>
+          Boolean(it && typeof it === "object" && String((it as Record<string, unknown>).item_name ?? "").trim())
+      )
       .map((it) => {
-        const cat = validCats.includes(it.category) ? it.category : "PET_PANEL";
+        const rawCat = String(it.category ?? "") as QsItemCategory;
+        const cat = validCats.includes(rawCat) ? rawCat : "PET_PANEL";
         const area = Math.max(0, Number(it.area_m2) || 0);
-        const waste = Math.max(0, Number(it.waste_pct) || (cat === "PET_PANEL" ? 10 : 0));
+        const waste = Math.max(
+          0,
+          Number(it.waste_pct) || (cat === "PET_PANEL" ? 15 : 0)
+        );
         const estSheets =
           cat === "PET_PANEL"
             ? Math.max(
                 1,
-                Math.round(Number(it.estimated_sheets) || calcSheetsFromArea(area, waste))
+                Math.round(
+                  Number(it.estimated_sheets) || calcSheetsFromArea(area, waste)
+                )
               )
             : 0;
+        const rawQty = Number(it.quantity);
         const qty =
           cat === "PET_PANEL"
-            ? Number(it.quantity) || estSheets
-            : Math.max(0, Number(it.quantity) || area || 1);
+            ? Math.max(1, Number.isFinite(rawQty) && rawQty > 0 ? rawQty : estSheets)
+            : Math.max(0, Number.isFinite(rawQty) && rawQty > 0 ? rawQty : area || 1);
 
         return {
-          item_name: it.item_name.trim(),
+          item_name: String(it.item_name ?? "").trim(),
           category: cat,
-          pet_code: (it.pet_code || "").toUpperCase().trim(),
-          color_name: (it.color_name || "").trim(),
+          pet_code: String(it.pet_code ?? "").toUpperCase().trim(),
+          color_name: String(it.color_name ?? "").trim(),
           thickness_mm: Math.max(1, Math.round(Number(it.thickness_mm) || 9)),
           area_m2: area,
           waste_pct: waste,
           estimated_sheets: estSheets,
-          unit: (it.unit || (cat === "PET_PANEL" ? "tấm" : "m²")).trim(),
+          unit: String(it.unit ?? (cat === "PET_PANEL" ? "tấm" : "m²")).trim() || "tấm",
           quantity: qty,
           unit_cost: Math.max(0, Math.round(Number(it.unit_cost) || 0)),
           unit_price: Math.max(0, Math.round(Number(it.unit_price) || 0)),
-          note: (it.note || "").trim(),
+          note: String(it.note ?? "").trim(),
         };
       });
 
@@ -250,18 +289,20 @@ Trả về JSON hợp lệ theo schema (không kèm markdown):
       ok: true,
       usedGemini: true,
       data: {
-        project_name: (parsed.project_name || "").trim(),
-        customer_name: (parsed.customer_name || "").trim(),
-        customer_phone: (parsed.customer_phone || "").trim(),
-        site_address: (parsed.site_address || "").trim(),
-        contract_code: (parsed.contract_code || "").trim(),
-        notes: (parsed.notes || "").trim(),
+        project_name: String(parsed.project_name ?? "").trim(),
+        customer_name: String(parsed.customer_name ?? "").trim(),
+        customer_phone: String(parsed.customer_phone ?? "").trim(),
+        site_address: String(parsed.site_address ?? "").trim(),
+        contract_code: String(parsed.contract_code ?? "").trim(),
+        notes: String(parsed.notes ?? "").trim(),
         ai_summary:
-          parsed.ai_summary || `AI đã bóc tách ${items.length} hạng mục BOQ.`,
+          String(parsed.ai_summary ?? "").trim() ||
+          `AI đã bóc tách ${items.length} hạng mục BOQ.`,
         items,
       },
     });
   } catch (err) {
+    console.error("parse-qs error:", err);
     const msg = err instanceof Error ? err.message : "Lỗi bóc tách QS bằng AI.";
     return NextResponse.json({ error: msg }, { status: 500 });
   }

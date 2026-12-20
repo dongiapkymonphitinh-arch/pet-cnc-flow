@@ -1,13 +1,20 @@
 import { NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { requireActiveProfile } from "@/lib/supabase/authGuard";
 import {
   buildDeterministicExecutiveReport,
   buildFactoryContextSummary,
 } from "@/lib/ai/factoryAnalytics";
 import { callGemini, isGeminiConfigured } from "@/lib/ai/gemini";
-import type { ProductionOrder, Profile, WarehouseInventory } from "@/lib/types";
+import {
+  getTodayDateVN,
+  type ProductionOrder,
+  type Profile,
+  type WarehouseInventory,
+} from "@/lib/types";
 
 type PeriodFilter = "WEEK" | "MONTH" | "QUARTER" | "ALL";
+
+const VALID_PERIODS: PeriodFilter[] = ["WEEK", "MONTH", "QUARTER", "ALL"];
 
 const PERIOD_LABELS: Record<PeriodFilter, string> = {
   WEEK: "Tuần này",
@@ -16,22 +23,28 @@ const PERIOD_LABELS: Record<PeriodFilter, string> = {
   ALL: "Toàn bộ thời gian",
 };
 
-function getPeriodStart(period: PeriodFilter): Date | null {
+function getPeriodStartVN(period: PeriodFilter): Date | null {
   if (period === "ALL") return null;
-  const now = new Date();
+  const todayVN = getTodayDateVN(); // YYYY-MM-DD in Asia/Ho_Chi_Minh
+  const [y, m, d] = todayVN.split("-").map(Number);
+
   if (period === "WEEK") {
-    const day = now.getDay();
-    const diffToMon = day === 0 ? 6 : day - 1;
-    const start = new Date(now);
-    start.setDate(now.getDate() - diffToMon);
-    start.setHours(0, 0, 0, 0);
-    return start;
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    const dayOfWeek = dt.getUTCDay(); // 0 = Sun
+    const diffToMon = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    dt.setUTCDate(dt.getUTCDate() - diffToMon);
+    const monStr = dt.toISOString().slice(0, 10);
+    return new Date(`${monStr}T00:00:00+07:00`);
   }
   if (period === "MONTH") {
-    return new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+    return new Date(
+      `${y}-${String(m).padStart(2, "0")}-01T00:00:00+07:00`
+    );
   }
-  const quarterMonth = Math.floor(now.getMonth() / 3) * 3;
-  return new Date(now.getFullYear(), quarterMonth, 1, 0, 0, 0, 0);
+  const quarterMonth = Math.floor((m - 1) / 3) * 3 + 1;
+  return new Date(
+    `${y}-${String(quarterMonth).padStart(2, "0")}-01T00:00:00+07:00`
+  );
 }
 
 async function sendTelegramReportSummary(text: string): Promise<boolean> {
@@ -40,64 +53,64 @@ async function sendTelegramReportSummary(text: string): Promise<boolean> {
   const chatId = (process.env.TELEGRAM_CHAT_ID ?? "").trim();
   if (!enabled || !token || !chatId) return false;
 
-  const trimmed = text.length > 3600 ? text.slice(0, 3600) + "\n..." : text;
-  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: trimmed,
-      disable_web_page_preview: true,
-    }),
-  });
-  return res.ok;
+  try {
+    const trimmed = text.length > 3600 ? text.slice(0, 3600) + "\n..." : text;
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: trimmed,
+        disable_web_page_preview: true,
+      }),
+    });
+    return res.ok;
+  } catch (err) {
+    console.error("sendTelegramReportSummary error:", err);
+    return false;
+  }
 }
 
 export async function POST(request: Request) {
   try {
-    const supabase = await createSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Chưa đăng nhập." }, { status: 401 });
-    }
-
-    const { data: myProfile } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (
-      !myProfile ||
-      !["GM", "MANAGER", "ACCOUNTANT", "QS"].includes(myProfile.role)
-    ) {
-      return NextResponse.json(
-        { error: "Chỉ Ban Giám Đốc, Quản lý và Kế toán được tạo báo cáo AI." },
-        { status: 403 }
-      );
-    }
+    const auth = await requireActiveProfile(
+      ["GM", "MANAGER", "ACCOUNTANT", "QS"],
+      "Chỉ Ban Giám Đốc, Quản lý, Kỹ sư QS và Kế toán được tạo báo cáo AI."
+    );
+    if (!auth.ok) return auth.response;
 
     const body = (await request.json().catch(() => ({}))) as {
-      period?: PeriodFilter;
-      sendToTelegram?: boolean;
+      period?: unknown;
+      sendToTelegram?: unknown;
     };
-    const period: PeriodFilter = body.period ?? "MONTH";
-    const sendToTelegram = Boolean(body.sendToTelegram);
+    const rawPeriod = String(body.period ?? "MONTH") as PeriodFilter;
+    const period: PeriodFilter = VALID_PERIODS.includes(rawPeriod)
+      ? rawPeriod
+      : "MONTH";
+    // Ban Giám Đốc ở chế độ chỉ xem (read-only), không phát broadcast Telegram
+    const sendToTelegram =
+      Boolean(body.sendToTelegram) && auth.profile.role !== "GM";
 
     const [ordersRes, invRes, profilesRes] = await Promise.all([
-      supabase
+      auth.supabase
         .from("production_orders")
         .select("*")
-        .order("created_at", { ascending: false }),
-      supabase
+        .order("created_at", { ascending: false })
+        .limit(500),
+      auth.supabase
         .from("warehouse_inventory")
         .select("*")
         .order("pet_code", { ascending: true }),
-      supabase.from("profiles").select("*"),
+      auth.supabase.from("profiles").select("*"),
     ]);
+
+    if (ordersRes.error || invRes.error || profilesRes.error) {
+      return NextResponse.json(
+        { error: "Không thể tải dữ liệu từ Supabase để tổng hợp báo cáo." },
+        { status: 500 }
+      );
+    }
 
     const allOrders = (ordersRes.data ?? []) as ProductionOrder[];
     const inventory = (invRes.data ?? []) as WarehouseInventory[];
@@ -106,7 +119,7 @@ export async function POST(request: Request) {
     const profileMap: Record<string, Profile> = {};
     for (const p of profiles) profileMap[p.id] = p;
 
-    const start = getPeriodStart(period);
+    const start = getPeriodStartVN(period);
     const filteredOrders = start
       ? allOrders.filter((o) => new Date(o.created_at).getTime() >= start.getTime())
       : allOrders;
@@ -139,7 +152,7 @@ Cấu trúc bắt buộc gồm 5 mục Markdown rõ ràng:
             role: "user",
             parts: [
               {
-                text: `Dữ liệu thực tế từ hệ thống PET-CNC Flow:\n${JSON.stringify(
+                text: `Dữ liệu thực tế từ hệ thống CVN Flow:\n${JSON.stringify(
                   summary
                 )}`,
               },
@@ -166,6 +179,7 @@ Cấu trúc bắt buộc gồm 5 mục Markdown rõ ràng:
       telegramSent,
     });
   } catch (err) {
+    console.error("ai report error:", err);
     const msg = err instanceof Error ? err.message : "Không thể tạo báo cáo AI.";
     return NextResponse.json({ error: msg }, { status: 500 });
   }

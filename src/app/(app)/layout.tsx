@@ -73,8 +73,8 @@ export default async function ProtectedAppLayout({
           </div>
           <p className="text-xs text-slate-500">
             Các giá trị <code>role</code> hợp lệ: <code>MANAGER</code>,{" "}
-            <code>ACCOUNTANT</code>, <code>WAREHOUSE</code>, <code>CNC</code>,{" "}
-            <code>GM</code>. Sau khi chạy SQL trên Supabase, hãy tải lại trang (F5).
+            <code>QS</code>, <code>ACCOUNTANT</code>, <code>WAREHOUSE</code>,{" "}
+            <code>CNC</code>, <code>GM</code>. Sau khi chạy SQL trên Supabase, hãy tải lại trang (F5).
           </p>
           <form action="/login" method="get">
             <button
@@ -93,13 +93,19 @@ export default async function ProtectedAppLayout({
 
   if (!typedProfile.is_active) {
     return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-        <div className="max-w-md w-full rounded-2xl bg-white border border-rose-200 p-6 shadow-xl space-y-3">
+      <div className="min-h-screen bg-[#F9FAFB] flex items-center justify-center p-4">
+        <div className="max-w-md w-full rounded-2xl bg-white border border-rose-200 p-6 shadow-sm space-y-4">
           <h1 className="text-lg font-bold text-rose-700">Tài khoản đang bị tạm khóa</h1>
           <p className="text-sm text-slate-600">
-            Vui lòng liên hệ Quản lý hoặc Quản trị viên Supabase để kích hoạt lại hồ sơ{" "}
+            Vui lòng liên hệ Quản lý hoặc Quản trị viên hệ thống để kích hoạt lại hồ sơ{" "}
             <strong>{typedProfile.full_name}</strong>.
           </p>
+          <a
+            href="/login"
+            className="inline-flex items-center justify-center rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            Quay lại trang đăng nhập
+          </a>
         </div>
       </div>
     );

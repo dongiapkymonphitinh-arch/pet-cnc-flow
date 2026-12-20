@@ -45,6 +45,8 @@ import {
   QS_STATUS_LABELS,
   formatDateVN,
   formatVnd,
+  isSafeHttpUrl,
+  toVietnamDateString,
   type AuditLogEntry,
   type PaymentStatus,
   type ProductionOrder,
@@ -55,6 +57,7 @@ import {
   type QsProject,
   type QsProjectStatus,
 } from "@/lib/types";
+import { Modal } from "@/components/ui/Modal";
 
 interface QsProjectDetailModalProps {
   project: QsProject | null; // null = tạo mới
@@ -89,9 +92,7 @@ function generateQuoteCode(): string {
 }
 
 function getDefaultDeliveryDate(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 5);
-  return d.toISOString().slice(0, 10);
+  return toVietnamDateString(new Date(Date.now() + 5 * 24 * 3600000));
 }
 
 export function QsProjectDetailModal({
@@ -198,6 +199,7 @@ export function QsProjectDetailModal({
   const [aiFileBase64, setAiFileBase64] = useState<string | null>(null);
   const [aiFileMime, setAiFileMime] = useState("application/pdf");
   const [aiFileName, setAiFileName] = useState("");
+  const [aiFileReading, setAiFileReading] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiSummary, setAiSummary] = useState<string | null>(null);
 
@@ -207,11 +209,15 @@ export function QsProjectDetailModal({
   );
   const [dispatchCadLink, setDispatchCadLink] = useState("");
   const [dispatching, setDispatching] = useState(false);
+  const [confirmRedispatch, setConfirmRedispatch] = useState(false);
 
-  // Payments state
+  // Payments & settlement state
   const [newMilestone, setNewMilestone] = useState("Đợt 1 - Tạm ứng 40%");
   const [newPlannedAmt, setNewPlannedAmt] = useState<number>(0);
   const [newDueDate, setNewDueDate] = useState(getDefaultDeliveryDate());
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [confirmSettle, setConfirmSettle] = useState(false);
+  const [settling, setSettling] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // CVN Official Norm Quick Builder (V01..T14 + Grade A/B/C)
@@ -224,12 +230,16 @@ export function QsProjectDetailModal({
   const [presetIncludeInstall, setPresetIncludeInstall] = useState(true);
 
   const handleApplyCvnNormPreset = () => {
+    const normalizedPet = presetPetCode.trim().toUpperCase() || "BS010";
+    const matchedInv = inventory.find((i) => i.pet_code === normalizedPet);
     const generated = buildBoqRowsFromCvnNorm({
       normCode: presetNormCode,
-      petCode: presetPetCode,
-      thicknessMm: 9,
+      petCode: normalizedPet,
+      colorName: matchedInv?.color_name || "",
+      thicknessMm: matchedInv?.thickness_mm || 9,
       grade: presetGrade,
       areaM2: presetArea,
+      sheetAreaM2,
       includeInstall: presetIncludeInstall,
       targetMarginPct: 35,
     });
@@ -383,12 +393,14 @@ export function QsProjectDetailModal({
     if (!file) {
       setAiFileBase64(null);
       setAiFileName("");
+      setAiFileReading(false);
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
+    if (file.size > 3.5 * 1024 * 1024) {
       showToast({
         type: "warning",
-        title: "File vượt quá 10MB",
+        title: "File vượt quá 3.5MB",
+        description: "Vui lòng nén nhỏ file PDF hoặc ảnh chụp trước khi tải lên AI.",
       });
       return;
     }
@@ -399,15 +411,34 @@ export function QsProjectDetailModal({
           ? "application/pdf"
           : "image/jpeg")
     );
+    setAiFileReading(true);
     const reader = new FileReader();
     reader.onload = () => {
       const res = typeof reader.result === "string" ? reader.result : "";
       setAiFileBase64(res.includes(",") ? res.split(",")[1] : res);
+      setAiFileReading(false);
+    };
+    reader.onerror = () => {
+      setAiFileBase64(null);
+      setAiFileName("");
+      setAiFileReading(false);
+      showToast({
+        type: "error",
+        title: "Không thể đọc file vừa chọn",
+      });
     };
     reader.readAsDataURL(file);
   };
 
   const handleAiTakeoff = async () => {
+    if (aiFileReading) {
+      showToast({
+        type: "info",
+        title: "Đang đọc file đính kèm...",
+        description: "Vui lòng đợi 1 giây rồi bấm lại.",
+      });
+      return;
+    }
     if (!aiText.trim() && !aiFileBase64) {
       showToast({
         type: "warning",
@@ -427,7 +458,8 @@ export function QsProjectDetailModal({
           fileMimeType: aiFileMime,
         }),
       });
-      const json = (await res.json()) as {
+      const rawText = await res.text();
+      let json: {
         ok?: boolean;
         error?: string;
         data?: {
@@ -440,7 +472,16 @@ export function QsProjectDetailModal({
           ai_summary: string;
           items: Array<Omit<BoqDraftRow, "uid">>;
         };
-      };
+      } = {};
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        throw new Error(
+          res.status === 413
+            ? "File đính kèm quá lớn. Vui lòng dùng file dưới 3.5MB."
+            : `Máy chủ trả về phản hồi không hợp lệ (${res.status}).`
+        );
+      }
       if (!res.ok || !json.ok || !json.data) {
         throw new Error(json.error || "Không thể bóc tách BOQ.");
       }
@@ -477,7 +518,7 @@ export function QsProjectDetailModal({
     }
   };
 
-  const handleSaveProject = async (): Promise<string | null> => {
+  const handleSaveProject = async (silentToast = false): Promise<string | null> => {
     if (!quoteCode.trim() || !projectName.trim() || !customerName.trim()) {
       showToast({
         type: "warning",
@@ -489,6 +530,18 @@ export function QsProjectDetailModal({
 
     setSaving(true);
     try {
+      const safeSheetArea =
+        Number.isFinite(sheetAreaM2) && sheetAreaM2 > 0 ? sheetAreaM2 : 2.88;
+      const safeWaste =
+        Number.isFinite(defaultWastePct) && defaultWastePct >= 0
+          ? defaultWastePct
+          : 15;
+      const safeVat = Number.isFinite(vatPct) && vatPct >= 0 ? vatPct : 8;
+      const safeDiscount =
+        Number.isFinite(discountAmount) && discountAmount >= 0
+          ? Math.round(discountAmount)
+          : 0;
+
       const payload = {
         quote_code: quoteCode.trim().toUpperCase(),
         project_name: projectName.trim(),
@@ -497,39 +550,102 @@ export function QsProjectDetailModal({
         site_address: siteAddress.trim(),
         contract_code: contractCode.trim(),
         status,
-        sheet_area_m2: sheetAreaM2,
-        default_waste_pct: defaultWastePct,
-        vat_pct: vatPct,
-        discount_amount: discountAmount,
-        total_cost_estimate: financials.totalCostEstimate,
-        total_revenue_before_vat: financials.revenueBeforeVat,
-        total_revenue_after_vat: financials.revenueAfterVat,
+        sheet_area_m2: safeSheetArea,
+        default_waste_pct: safeWaste,
+        vat_pct: safeVat,
+        discount_amount: safeDiscount,
+        total_cost_estimate: Math.max(0, Math.round(financials.totalCostEstimate)),
+        total_revenue_before_vat: Math.max(
+          0,
+          Math.round(financials.revenueBeforeVat)
+        ),
+        total_revenue_after_vat: Math.max(
+          0,
+          Math.round(financials.revenueAfterVat)
+        ),
         expected_delivery_date: expectedDelivery || null,
         notes: notes.trim(),
       };
 
+      const sanitizedBoq = rows.map((r, idx) => ({
+        sort_order: idx,
+        item_name: r.item_name.trim() || "Hạng mục",
+        category: r.category,
+        pet_code: r.pet_code.trim().toUpperCase(),
+        color_name: r.color_name.trim(),
+        thickness_mm: Math.max(1, Math.round(Number(r.thickness_mm) || 9)),
+        area_m2: Math.max(0, Number(r.area_m2) || 0),
+        waste_pct: Math.max(0, Number(r.waste_pct) || 0),
+        estimated_sheets: Math.max(0, Math.round(Number(r.estimated_sheets) || 0)),
+        unit: r.unit.trim() || "tấm",
+        quantity: Math.max(0, Number(r.quantity) || 0),
+        unit_cost: Math.max(0, Math.round(Number(r.unit_cost) || 0)),
+        unit_price: Math.max(0, Math.round(Number(r.unit_price) || 0)),
+        note: r.note.trim(),
+      }));
+
+      const isNewProject = !activeProjectId;
       let savedId = activeProjectId;
 
-      if (savedId) {
-        const { error } = await supabase
-          .from("qs_projects")
-          .update(payload)
-          .eq("id", savedId);
-        if (error) throw error;
-      } else {
-        const { data, error } = await supabase
-          .from("qs_projects")
-          .insert({ ...payload, created_by: currentProfile.id })
-          .select("id")
-          .single();
-        if (error) throw error;
-        savedId = data.id as string;
-        setActiveProjectId(savedId);
+      // Ưu tiên lưu nguyên tử qua RPC save_qs_project_with_boq (không bao giờ mất BOQ nếu lỗi mạng)
+      const { data: rpcSaved, error: rpcErr } = await supabase.rpc(
+        "save_qs_project_with_boq",
+        {
+          p_project_id: activeProjectId,
+          p_project: payload,
+          p_items: sanitizedBoq,
+        }
+      );
 
-        // Tạo sẵn 3 đợt thanh toán chuẩn khi lập dự án mới
-        const total = financials.revenueAfterVat;
+      const rpcNotFound =
+        rpcErr &&
+        (rpcErr.code === "PGRST202" ||
+          rpcErr.code === "42883" ||
+          rpcErr.message.toLowerCase().includes("save_qs_project_with_boq"));
+
+      if (!rpcErr && rpcSaved && typeof rpcSaved === "object" && "id" in rpcSaved) {
+        savedId = (rpcSaved as { id: string }).id;
+        setActiveProjectId(savedId);
+      } else if (rpcErr && !rpcNotFound) {
+        throw rpcErr;
+      } else {
+        // Fallback an toàn nếu chưa chạy file supabase/security_and_qs_fixes.sql
+        if (savedId) {
+          const { error } = await supabase
+            .from("qs_projects")
+            .update(payload)
+            .eq("id", savedId);
+          if (error) throw error;
+        } else {
+          const { data, error } = await supabase
+            .from("qs_projects")
+            .insert({ ...payload, created_by: currentProfile.id })
+            .select("id")
+            .single();
+          if (error) throw error;
+          savedId = data.id as string;
+          setActiveProjectId(savedId);
+        }
+
+        const { error: delErr } = await supabase
+          .from("qs_boq_items")
+          .delete()
+          .eq("project_id", savedId);
+        if (delErr) throw delErr;
+
+        if (sanitizedBoq.length > 0) {
+          const { error: boqErr } = await supabase
+            .from("qs_boq_items")
+            .insert(sanitizedBoq.map((b) => ({ ...b, project_id: savedId })));
+          if (boqErr) throw boqErr;
+        }
+      }
+
+      // Tạo sẵn 3 đợt thanh toán chuẩn khi lập dự án mới
+      if (isNewProject && savedId) {
+        const total = Math.max(0, Math.round(financials.revenueAfterVat));
         if (total > 0) {
-          await supabase.from("qs_payments").insert([
+          const { error: payErr } = await supabase.from("qs_payments").insert([
             {
               project_id: savedId,
               milestone_name: "Đợt 1 - Tạm ứng sản xuất (40%)",
@@ -552,40 +668,19 @@ export function QsProjectDetailModal({
               status: "PENDING",
             },
           ]);
+          if (payErr) {
+            console.warn("Default payments insert failed:", payErr.message);
+          }
         }
       }
 
-      // Replace BOQ items cleanly
-      await supabase.from("qs_boq_items").delete().eq("project_id", savedId);
-      if (rows.length > 0) {
-        const boqPayload = rows.map((r, idx) => ({
-          project_id: savedId,
-          sort_order: idx,
-          item_name: r.item_name.trim() || "Hạng mục",
-          category: r.category,
-          pet_code: r.pet_code.trim().toUpperCase(),
-          color_name: r.color_name.trim(),
-          thickness_mm: r.thickness_mm || 9,
-          area_m2: Number(r.area_m2 || 0),
-          waste_pct: Number(r.waste_pct || 0),
-          estimated_sheets: Math.max(0, Math.round(Number(r.estimated_sheets || 0))),
-          unit: r.unit.trim() || "tấm",
-          quantity: Number(r.quantity || 0),
-          unit_cost: Math.round(Number(r.unit_cost || 0)),
-          unit_price: Math.round(Number(r.unit_price || 0)),
-          note: r.note.trim(),
-        }));
-        const { error: boqErr } = await supabase
-          .from("qs_boq_items")
-          .insert(boqPayload);
-        if (boqErr) throw boqErr;
-      }
-
       await refreshAll();
-      showToast({
-        type: "success",
-        title: `Đã lưu Dự án & BOQ ${quoteCode.toUpperCase()}`,
-      });
+      if (!silentToast) {
+        showToast({
+          type: "success",
+          title: `Đã lưu Dự án & BOQ ${quoteCode.toUpperCase()}`,
+        });
+      }
       return savedId;
     } catch (err) {
       showToast({
@@ -599,6 +694,15 @@ export function QsProjectDetailModal({
     }
   };
 
+  // Kiểm tra các dòng PET_PANEL bị thiếu mã PET để cảnh báo người dùng
+  const missingPetCodeCount = useMemo(
+    () =>
+      rows.filter(
+        (r) => r.category === "PET_PANEL" && !(r.pet_code || "").trim()
+      ).length,
+    [rows]
+  );
+
   // Aggregate PET panels for 1-click Dispatch to Production
   const dispatchCandidates = useMemo(() => {
     const map: Record<
@@ -609,8 +713,13 @@ export function QsProjectDetailModal({
       if (r.category !== "PET_PANEL") continue;
       const code = (r.pet_code || "").trim().toUpperCase();
       if (!code) continue;
-      const thick = Number(r.thickness_mm || 9);
-      const sheets = Math.max(1, Math.round(Number(r.estimated_sheets || r.quantity || 1)));
+      const thick = Math.max(1, Math.round(Number(r.thickness_mm) || 9));
+      const unitLower = (r.unit || "tấm").trim().toLowerCase();
+      const rawEst = Number(r.estimated_sheets || 0);
+      const fallbackSheets = unitLower === "tấm" ? Number(r.quantity || 0) : 0;
+      const sheets = Math.round(rawEst > 0 ? rawEst : fallbackSheets);
+      if (sheets <= 0) continue;
+
       const key = `${code}::${thick}`;
       if (!map[key]) {
         map[key] = {
@@ -625,19 +734,52 @@ export function QsProjectDetailModal({
     return Object.values(map);
   }, [rows]);
 
-  const handleDispatchToWorkshop = async () => {
+  const activeLinkedOrders = useMemo(
+    () => linkedOrders.filter((o) => o.status !== "REJECTED"),
+    [linkedOrders]
+  );
+
+  const handleDispatchToWorkshop = async (allowRedispatch = false) => {
     if (dispatchCandidates.length === 0) {
       showToast({
         type: "warning",
-        title: "BOQ chưa có dòng Tấm PET nào",
-        description: "Thêm ít nhất 1 dòng loại Tấm tiêu âm PET có Mã PET trước khi phát lệnh.",
+        title: "BOQ chưa có dòng Tấm PET hợp lệ",
+        description:
+          "Thêm ít nhất 1 dòng loại Tấm tiêu âm PET có Mã PET và số tấm > 0 trước khi phát lệnh.",
       });
       return;
     }
 
+    if (missingPetCodeCount > 0) {
+      showToast({
+        type: "warning",
+        title: `Còn ${missingPetCodeCount} dòng Tấm PET chưa điền Mã PET`,
+        description:
+          "Vui lòng quay lại Tab 1 điền đủ Mã PET để không bị sót vật tư khi phát lệnh.",
+      });
+      return;
+    }
+
+    if (dispatchCadLink.trim() && !isSafeHttpUrl(dispatchCadLink.trim())) {
+      showToast({
+        type: "warning",
+        title: "Link File CAD không hợp lệ",
+        description: "Đường dẫn phải bắt đầu bằng https:// hoặc http://.",
+      });
+      return;
+    }
+
+    // Chống bấm trùng tạo gấp đôi lệnh sản xuất
+    if (activeLinkedOrders.length > 0 && !allowRedispatch) {
+      setConfirmRedispatch(true);
+      return;
+    }
+
+    setConfirmRedispatch(false);
     setDispatching(true);
     try {
-      const savedId = activeProjectId ?? (await handleSaveProject());
+      // Luôn lưu BOQ mới nhất xuống DB trước khi phát lệnh để đối chiếu lãi/lỗ không bị lệch
+      const savedId = await handleSaveProject(true);
       if (!savedId) return;
 
       const baseOrderCode = `LSX-${quoteCode
@@ -653,14 +795,29 @@ export function QsProjectDetailModal({
           : "UNPAID";
 
       const nowIso = new Date().toISOString();
-      const existingCount = linkedOrders.length;
+      const usedCodes = new Set(orders.map((o) => o.order_code.toUpperCase()));
+      let seq = 1;
 
-      const ordersPayload = dispatchCandidates.map((c, idx) => {
-        const suffix =
-          dispatchCandidates.length === 1 && existingCount === 0
-            ? ""
-            : `-${existingCount + idx + 1}`;
-        const code = `${baseOrderCode}${suffix}`;
+      const nextUniqueCode = (): string => {
+        if (
+          dispatchCandidates.length === 1 &&
+          activeLinkedOrders.length === 0 &&
+          !usedCodes.has(baseOrderCode)
+        ) {
+          usedCodes.add(baseOrderCode);
+          return baseOrderCode;
+        }
+        while (usedCodes.has(`${baseOrderCode}-${seq}`)) {
+          seq += 1;
+        }
+        const picked = `${baseOrderCode}-${seq}`;
+        usedCodes.add(picked);
+        seq += 1;
+        return picked;
+      };
+
+      const ordersPayload = dispatchCandidates.map((c) => {
+        const code = nextUniqueCode();
         const logEntry: AuditLogEntry = {
           actor_id: currentProfile.id,
           actor_name: currentProfile.full_name,
@@ -702,19 +859,23 @@ export function QsProjectDetailModal({
         }
       }
 
-      // Chuyển trạng thái dự án QS sang IN_PRODUCTION
-      await supabase
+      const { error: statusErr } = await supabase
         .from("qs_projects")
         .update({ status: "IN_PRODUCTION" })
         .eq("id", savedId);
-      setStatus("IN_PRODUCTION");
+      if (!statusErr) {
+        setStatus("IN_PRODUCTION");
+      }
 
       const totalSheets = dispatchCandidates.reduce((s, c) => s + c.sheets, 0);
+      const petSummary = dispatchCandidates
+        .map((c) => `${c.pet_code}(${c.thickness_mm}mm)`)
+        .join(", ");
       void notifyTelegram({
         event: "ORDER_CREATED",
         orderCode: ordersPayload.map((o) => o.order_code).join(", "),
         projectName: `${customerName.trim()} — ${projectName.trim()}`,
-        petCode: dispatchCandidates.map((c) => c.pet_code).join(", "),
+        petCode: petSummary,
         thicknessMm: dispatchCandidates[0].thickness_mm,
         plannedSheets: totalSheets,
         actorName: currentProfile.full_name,
@@ -740,72 +901,101 @@ export function QsProjectDetailModal({
 
   const handleAddPayment = async (e: React.FormEvent) => {
     e.preventDefault();
-    const savedId = activeProjectId ?? (await handleSaveProject());
-    if (!savedId || !newMilestone.trim()) return;
+    if (paymentBusy || !newMilestone.trim()) return;
+    setPaymentBusy(true);
+    try {
+      const savedId = activeProjectId ?? (await handleSaveProject(true));
+      if (!savedId) return;
 
-    const { error } = await supabase.from("qs_payments").insert({
-      project_id: savedId,
-      milestone_name: newMilestone.trim(),
-      planned_amount: Math.max(0, Math.round(newPlannedAmt)),
-      paid_amount: 0,
-      due_date: newDueDate || null,
-      status: "PENDING",
-      recorded_by: currentProfile.id,
-    });
-
-    if (error) {
-      showToast({
-        type: "error",
-        title: "Không thêm được đợt thanh toán",
-        description: error.message,
+      const { error } = await supabase.from("qs_payments").insert({
+        project_id: savedId,
+        milestone_name: newMilestone.trim(),
+        planned_amount: Math.max(0, Math.round(newPlannedAmt)),
+        paid_amount: 0,
+        due_date: newDueDate || null,
+        status: "PENDING",
+        recorded_by: currentProfile.id,
       });
-      return;
-    }
 
-    setNewMilestone("");
-    setNewPlannedAmt(0);
-    await refreshAll();
-    showToast({ type: "success", title: "Đã thêm đợt thanh toán" });
+      if (error) {
+        showToast({
+          type: "error",
+          title: "Không thêm được đợt thanh toán",
+          description: error.message,
+        });
+        return;
+      }
+
+      setNewMilestone("");
+      setNewPlannedAmt(0);
+      await refreshAll();
+      showToast({ type: "success", title: "Đã thêm đợt thanh toán" });
+    } finally {
+      setPaymentBusy(false);
+    }
   };
 
   const handleMarkPaymentPaid = async (pay: QsPayment, fullPaid: boolean) => {
-    const nextPaid = fullPaid ? pay.planned_amount : 0;
-    const nextStatus: QsPaymentStatus = fullPaid ? "PAID" : "PENDING";
-    const { error } = await supabase
-      .from("qs_payments")
-      .update({
-        paid_amount: nextPaid,
-        status: nextStatus,
-        paid_at: fullPaid ? new Date().toISOString() : null,
-        recorded_by: currentProfile.id,
-      })
-      .eq("id", pay.id);
+    if (paymentBusy) return;
+    setPaymentBusy(true);
+    try {
+      const nextPaid = fullPaid ? pay.planned_amount : 0;
+      const nextStatus: QsPaymentStatus = fullPaid ? "PAID" : "PENDING";
+      const { error } = await supabase
+        .from("qs_payments")
+        .update({
+          paid_amount: nextPaid,
+          status: nextStatus,
+          paid_at: fullPaid ? new Date().toISOString() : null,
+          recorded_by: currentProfile.id,
+        })
+        .eq("id", pay.id);
 
-    if (error) {
-      showToast({ type: "error", title: "Cập nhật thất bại", description: error.message });
-      return;
+      if (error) {
+        showToast({
+          type: "error",
+          title: "Cập nhật thất bại",
+          description: error.message,
+        });
+        return;
+      }
+      await refreshAll();
+      showToast({
+        type: "success",
+        title: fullPaid
+          ? `Đã xác nhận thu ${formatVnd(pay.planned_amount)}`
+          : "Đã chuyển về Chưa thu",
+      });
+    } finally {
+      setPaymentBusy(false);
     }
-    await refreshAll();
-    showToast({
-      type: "success",
-      title: fullPaid
-        ? `Đã xác nhận thu ${formatVnd(pay.planned_amount)}`
-        : "Đã chuyển về Chưa thu",
-    });
   };
 
   const handleSettleProject = async () => {
-    if (!activeProjectId) return;
-    await supabase
-      .from("qs_projects")
-      .update({ status: "SETTLED" })
-      .eq("id", activeProjectId);
-    setStatus("SETTLED");
-    await refreshAll();
-    showToast({
-      type: "success",
-      title: `Đã chốt quyết toán dự án ${quoteCode.toUpperCase()}`,
-    });
+    if (!activeProjectId || settling) return;
+    setSettling(true);
+    try {
+      const { error } = await supabase
+        .from("qs_projects")
+        .update({ status: "SETTLED" })
+        .eq("id", activeProjectId);
+      if (error) throw error;
+      setStatus("SETTLED");
+      setConfirmSettle(false);
+      await refreshAll();
+      showToast({
+        type: "success",
+        title: `Đã chốt quyết toán dự án ${quoteCode.toUpperCase()}`,
+      });
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Không thể chốt quyết toán",
+        description: err instanceof Error ? err.message : "Vui lòng thử lại.",
+      });
+    } finally {
+      setSettling(false);
+    }
   };
 
   const boqAsTyped: QsBoqItem[] = rows.map((r, idx) => ({
@@ -816,7 +1006,16 @@ export function QsProjectDetailModal({
   }));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto">
+    <Modal
+      open={true}
+      onClose={onClose}
+      disableClose={saving || dispatching || settling || printOpen}
+      ariaLabel={
+        activeProjectId
+          ? `Chi tiết hồ sơ QS ${quoteCode}`
+          : "Tạo hồ sơ dự án QS mới"
+      }
+    >
       <div className="w-full max-w-5xl rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col max-h-[92vh]">
         {/* Modal Header */}
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-200 bg-white shrink-0">
@@ -898,19 +1097,24 @@ export function QsProjectDetailModal({
                         type="file"
                         accept="application/pdf,image/*"
                         className="hidden"
-                        onChange={(e) =>
-                          handleSelectAiFile(e.target.files?.[0] ?? null)
-                        }
+                        onChange={(e) => {
+                          handleSelectAiFile(e.target.files?.[0] ?? null);
+                          e.target.value = "";
+                        }}
                       />
                     </label>
                     <button
                       type="button"
-                      disabled={aiLoading}
+                      disabled={aiLoading || aiFileReading}
                       onClick={() => void handleAiTakeoff()}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-600 disabled:opacity-50 shrink-0"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50 shrink-0"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      {aiLoading ? "AI đang tính..." : "Bóc tách AI"}
+                      {aiFileReading
+                        ? "Đang đọc file..."
+                        : aiLoading
+                        ? "AI đang tính..."
+                        : "Bóc tách AI"}
                     </button>
                   </div>
                   {aiSummary && (
@@ -1019,6 +1223,19 @@ export function QsProjectDetailModal({
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-900 disabled:bg-slate-50"
                   />
                 </div>
+                <div className="sm:col-span-2 lg:col-span-4">
+                  <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                    Địa chỉ công trình (in lên báo giá PDF)
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!canEditQs}
+                    value={siteAddress}
+                    onChange={(e) => setSiteAddress(e.target.value)}
+                    placeholder="VD: Tầng 8, Tòa nhà Viettel, Quận 10, TP.HCM"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50"
+                  />
+                </div>
               </div>
 
               {/* CVN Official Norm Preset Bar */}
@@ -1026,7 +1243,7 @@ export function QsProjectDetailModal({
                 <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
-                      ⚡ Tính nhanh theo Bộ Định Mức CVN Acoustics (V01..T14 • Grade A/B/C • Biên 35%)
+                      Tính nhanh theo Bộ Định Mức CVN Acoustics (V01..T14 • Grade A/B/C • Biên 35%)
                     </span>
                     <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 cursor-pointer">
                       <input
@@ -1369,11 +1586,28 @@ export function QsProjectDetailModal({
                     <input
                       type="number"
                       step="0.01"
+                      min={0.5}
                       disabled={!canEditQs}
                       value={sheetAreaM2}
-                      onChange={(e) =>
-                        setSheetAreaM2(Number(e.target.value) || 2.88)
-                      }
+                      onChange={(e) => {
+                        const nextArea = Math.max(0.5, Number(e.target.value) || 2.88);
+                        setSheetAreaM2(nextArea);
+                        setRows((prev) =>
+                          prev.map((r) => {
+                            if (r.category !== "PET_PANEL" || r.area_m2 <= 0) return r;
+                            const sheets = calcSheetsFromArea(
+                              r.area_m2,
+                              r.waste_pct,
+                              nextArea
+                            );
+                            return {
+                              ...r,
+                              estimated_sheets: sheets,
+                              quantity: r.unit === "tấm" ? sheets : r.quantity,
+                            };
+                          })
+                        );
+                      }}
                       className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold tabular-nums"
                     />
                   </div>
@@ -1531,42 +1765,78 @@ export function QsProjectDetailModal({
                 )}
 
                 {canEditQs && dispatchCandidates.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-                    <div>
-                      <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                        Hạn giao hàng (*)
-                      </label>
-                      <input
-                        type="date"
-                        value={dispatchDueDate}
-                        onChange={(e) => setDispatchDueDate(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold"
-                      />
+                  <div className="space-y-3">
+                    {missingPetCodeCount > 0 && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800">
+                        Lưu ý: Có {missingPetCodeCount} dòng Tấm PET ở Tab 1 chưa điền Mã PET nên chưa được gom vào danh sách phát lệnh.
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                          Hạn giao hàng (*)
+                        </label>
+                        <input
+                          type="date"
+                          value={dispatchDueDate}
+                          onChange={(e) => setDispatchDueDate(e.target.value)}
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                          Link File CAD / DXF FINAL (tùy chọn)
+                        </label>
+                        <input
+                          type="url"
+                          value={dispatchCadLink}
+                          onChange={(e) => setDispatchCadLink(e.target.value)}
+                          placeholder="https://drive.google.com/..."
+                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={dispatching}
+                        onClick={() => void handleDispatchToWorkshop(false)}
+                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 px-4 py-2.5 text-sm font-bold text-white shadow-sm disabled:opacity-50 transition-colors"
+                      >
+                        <Factory className="h-4 w-4" />
+                        {dispatching
+                          ? "Đang phát lệnh..."
+                          : activeLinkedOrders.length > 0
+                          ? `Phát bổ sung ${dispatchCandidates.length} Lệnh SX`
+                          : `Phát ${dispatchCandidates.length} Lệnh SX`}
+                        <ArrowRight className="h-4 w-4" />
+                      </button>
                     </div>
-                    <div>
-                      <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                        Link File CAD / DXF FINAL (tùy chọn)
-                      </label>
-                      <input
-                        type="url"
-                        value={dispatchCadLink}
-                        onChange={(e) => setDispatchCadLink(e.target.value)}
-                        placeholder="https://drive.google.com/..."
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={dispatching}
-                      onClick={() => void handleDispatchToWorkshop()}
-                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 hover:bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm disabled:opacity-50 transition-colors"
-                    >
-                      <Factory className="h-4 w-4" />
-                      {dispatching
-                        ? "Đang phát lệnh..."
-                        : `Phát ${dispatchCandidates.length} Lệnh SX`}
-                      <ArrowRight className="h-4 w-4" />
-                    </button>
+
+                    {confirmRedispatch && (
+                      <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="text-xs text-amber-950">
+                          <strong>Dự án này đã phát {activeLinkedOrders.length} lệnh sản xuất trước đó.</strong>{" "}
+                          Bạn có chắc muốn phát bổ sung thêm {dispatchCandidates.length} lệnh mới không?
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRedispatch(false)}
+                            className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            Hủy
+                          </button>
+                          <button
+                            type="button"
+                            disabled={dispatching}
+                            onClick={() => void handleDispatchToWorkshop(true)}
+                            className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                          >
+                            Xác nhận phát bổ sung
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1781,8 +2051,9 @@ export function QsProjectDetailModal({
                         {canEditFinance && (
                           <button
                             type="button"
+                            disabled={paymentBusy}
                             onClick={() => void handleMarkPaymentPaid(pay, !isPaid)}
-                            className={`rounded-xl px-3 py-1.5 text-xs font-bold ${
+                            className={`rounded-xl px-3 py-1.5 text-xs font-bold disabled:opacity-50 ${
                               isPaid
                                 ? "border border-slate-200 text-slate-600 hover:bg-slate-100"
                                 : "bg-emerald-600 text-white hover:bg-emerald-700"
@@ -1806,7 +2077,7 @@ export function QsProjectDetailModal({
               {canEditFinance && (
                 <form
                   onSubmit={handleAddPayment}
-                  className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end rounded-2xl border border-slate-200 bg-slate-50/70 p-4"
+                  className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 items-end rounded-2xl border border-slate-200 bg-slate-50/70 p-4"
                 >
                   <div className="sm:col-span-2">
                     <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
@@ -1835,25 +2106,67 @@ export function QsProjectDetailModal({
                       className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold tabular-nums"
                     />
                   </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                      Hạn thu dự kiến
+                    </label>
+                    <input
+                      type="date"
+                      value={newDueDate}
+                      onChange={(e) => setNewDueDate(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                    />
+                  </div>
                   <button
                     type="submit"
-                    className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-800"
+                    disabled={paymentBusy}
+                    className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50"
                   >
-                    + Thêm đợt
+                    {paymentBusy ? "Đang thêm..." : "Thêm đợt"}
                   </button>
                 </form>
               )}
 
               {canEditQs && activeProjectId && status !== "SETTLED" && (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => void handleSettleProject()}
-                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                    Chốt Quyết Toán Công Trình (SETTLED)
-                  </button>
+                <div className="space-y-2.5">
+                  {confirmSettle ? (
+                    <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="text-xs text-emerald-950">
+                        <strong>Xác nhận chốt quyết toán công trình {quoteCode.toUpperCase()}?</strong>{" "}
+                        {financials.remainingDebt > 0
+                          ? `Lưu ý: Vẫn còn công nợ ${formatVnd(financials.remainingDebt)}.`
+                          : "Đã thu đủ 100% giá trị hợp đồng."}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmSettle(false)}
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="button"
+                          disabled={settling}
+                          onClick={() => void handleSettleProject()}
+                          className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        >
+                          {settling ? "Đang chốt..." : "Xác nhận quyết toán"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmSettle(true)}
+                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700"
+                      >
+                        <CheckCircle2 className="h-4 w-4" />
+                        Chốt Quyết Toán Công Trình
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1894,7 +2207,7 @@ export function QsProjectDetailModal({
                 type="button"
                 disabled={saving}
                 onClick={() => void handleSaveProject()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-blue-600 disabled:opacity-50 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50 transition-colors"
               >
                 <Save className="h-4 w-4" />
                 {saving ? "Đang lưu..." : "Lưu Hồ sơ QS"}
@@ -1912,6 +2225,6 @@ export function QsProjectDetailModal({
           onClose={() => setPrintOpen(false)}
         />
       )}
-    </div>
+    </Modal>
   );
 }

@@ -38,6 +38,7 @@ export async function callGemini(options: {
       "Content-Type": "application/json",
       "x-goog-api-key": apiKey,
     },
+    signal: AbortSignal.timeout(30000),
     body: JSON.stringify({
       systemInstruction: {
         parts: [{ text: options.systemInstruction }],
@@ -52,7 +53,8 @@ export async function callGemini(options: {
 
   if (!response.ok) {
     const errBody = await response.text();
-    throw new Error(`Gemini API lỗi (${response.status}): ${errBody.slice(0, 300)}`);
+    console.error("Gemini API error:", response.status, errBody.slice(0, 500));
+    throw new Error(`Dịch vụ AI tạm gián đoạn (${response.status}). Vui lòng thử lại.`);
   }
 
   const json = (await response.json()) as {
@@ -69,8 +71,42 @@ export async function callGemini(options: {
     .trim();
 
   if (!text) {
-    throw new Error("Gemini không trả về nội dung.");
+    throw new Error("AI không trả về nội dung.");
   }
 
   return text;
+}
+
+export function safeParseGeminiJson<T extends Record<string, unknown>>(
+  raw: string
+): T {
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    // Fallback: tìm cặp { ... } ngoài cùng
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        parsed = JSON.parse(cleaned.slice(start, end + 1));
+      } catch {
+        throw new Error("AI trả về dữ liệu JSON không hợp lệ. Vui lòng thử lại.");
+      }
+    } else {
+      throw new Error("AI trả về dữ liệu JSON không hợp lệ. Vui lòng thử lại.");
+    }
+  }
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Cấu trúc dữ liệu AI trả về không đúng định dạng.");
+  }
+
+  return parsed as T;
 }

@@ -1,7 +1,17 @@
 import { NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { callGemini, isGeminiConfigured, type GeminiContentPart } from "@/lib/ai/gemini";
-import type { PaymentStatus } from "@/lib/types";
+import { requireActiveProfile } from "@/lib/supabase/authGuard";
+import {
+  callGemini,
+  isGeminiConfigured,
+  safeParseGeminiJson,
+  type GeminiContentPart,
+} from "@/lib/ai/gemini";
+import {
+  getTodayDateVN,
+  isSafeHttpUrl,
+  toVietnamDateString,
+  type PaymentStatus,
+} from "@/lib/types";
 
 interface InventoryCatalogItem {
   pet_code: string;
@@ -30,14 +40,35 @@ export interface ParsedOrderBatchOutput {
   items: ParsedOrderLineItem[];
 }
 
+const ALLOWED_MIME_TYPES = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+]);
+
+const MAX_TEXT_LENGTH = 20000;
+const MAX_BASE64_LENGTH = 6_000_000; // ~4.4MB file nhị phân
+
 function getDefaultDueDate(daysAhead = 3): string {
-  const d = new Date();
-  d.setDate(d.getDate() + daysAhead);
-  return d.toISOString().slice(0, 10);
+  const d = new Date(Date.now() + daysAhead * 24 * 3600000);
+  return toVietnamDateString(d);
 }
 
-function normalizeOrderCodeBase(raw: string | undefined): string {
-  const cleaned = (raw ?? "").trim().toUpperCase().replace(/\s+/g, "-");
+function isValidCalendarDate(ymd: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+  const [y, m, d] = ymd.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+function normalizeOrderCodeBase(raw: unknown): string {
+  const cleaned = String(raw ?? "").trim().toUpperCase().replace(/\s+/g, "-");
   if (!cleaned) return "";
   if (/^\d+$/.test(cleaned)) {
     return `LSX-${cleaned}`;
@@ -51,7 +82,8 @@ function fallbackParseVietnameseOrder(
 ): ParsedOrderBatchOutput {
   const cleanText = text.trim();
   const driveMatch = cleanText.match(/https?:\/\/[^\s]+/i);
-  const cad_link = driveMatch ? driveMatch[0] : "";
+  const rawLink = driveMatch ? driveMatch[0] : "";
+  const cad_link = isSafeHttpUrl(rawLink) ? rawLink : "";
 
   const contractMatch = cleanText.match(
     /(?:HD|HĐ|PO|HỢP ĐỒNG)[:\s-]*([A-Z0-9\/_-]+)/i
@@ -87,8 +119,8 @@ function fallbackParseVietnameseOrder(
   const thickMatch = cleanText.match(/(\d{1,2})\s*mm/i);
   const matchedInv = catalog.find((c) => c.pet_code === pet_code);
   const thickness_mm = thickMatch
-    ? Number(thickMatch[1])
-    : matchedInv?.thickness_mm || 12;
+    ? Math.max(1, Number(thickMatch[1]))
+    : matchedInv?.thickness_mm || 9;
 
   const sheetsMatch = cleanText.match(/(\d{1,4})\s*(?:tấm|tam|t\b)/i);
   const planned_sheets = sheetsMatch ? Math.max(1, Number(sheetsMatch[1])) : 10;
@@ -98,13 +130,15 @@ function fallbackParseVietnameseOrder(
   if (dateMatch) {
     const day = Number(dateMatch[1]);
     const month = Number(dateMatch[2]);
-    const yearRaw = dateMatch[3] ? Number(dateMatch[3]) : new Date().getFullYear();
+    const yearRaw = dateMatch[3]
+      ? Number(dateMatch[3])
+      : Number(getTodayDateVN().slice(0, 4));
     const year = yearRaw < 100 ? 2000 + yearRaw : yearRaw;
-    if (day >= 1 && day <= 31 && month >= 1 && month <= 12) {
-      due_date = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(
-        2,
-        "0"
-      )}`;
+    const candidate = `${year}-${String(month).padStart(2, "0")}-${String(
+      day
+    ).padStart(2, "0")}`;
+    if (isValidCalendarDate(candidate)) {
+      due_date = candidate;
     }
   }
 
@@ -148,45 +182,31 @@ function fallbackParseVietnameseOrder(
 
 export async function POST(request: Request) {
   try {
-    const supabase = await createSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const auth = await requireActiveProfile(
+      ["MANAGER", "QS"],
+      "Chỉ Quản lý / Kỹ thuật hoặc Kỹ sư QS mới có quyền đọc lệnh bằng AI."
+    );
+    if (!auth.ok) return auth.response;
 
-    if (!user) {
-      return NextResponse.json({ error: "Chưa đăng nhập." }, { status: 401 });
+    const body = (await request.json().catch(() => null)) as {
+      text?: unknown;
+      fileBase64?: unknown;
+      fileMimeType?: unknown;
+      imageBase64?: unknown;
+      imageMimeType?: unknown;
+    } | null;
+
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Dữ liệu gửi lên không hợp lệ." }, { status: 400 });
     }
 
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (!profile || profile.role !== "MANAGER") {
-      return NextResponse.json(
-        { error: "Chỉ Quản lý / Kỹ thuật mới có quyền tạo lệnh." },
-        { status: 403 }
-      );
-    }
-
-    const body = (await request.json()) as {
-      text?: string;
-      fileBase64?: string;
-      fileMimeType?: string;
-      imageBase64?: string;
-      imageMimeType?: string;
-      inventoryCatalog?: InventoryCatalogItem[];
-    };
-
-    const text = (body.text ?? "").trim();
-    const fileBase64 = (body.fileBase64 ?? body.imageBase64 ?? "").trim();
-    const fileMimeType = (
-      body.fileMimeType ??
-      body.imageMimeType ??
-      "image/jpeg"
-    ).trim();
-    const catalog = body.inventoryCatalog ?? [];
+    const text = String(body.text ?? "").trim();
+    const fileBase64 = String(body.fileBase64 ?? body.imageBase64 ?? "").trim();
+    const fileMimeType = String(
+      body.fileMimeType ?? body.imageMimeType ?? "image/jpeg"
+    )
+      .trim()
+      .toLowerCase();
 
     if (!text && !fileBase64) {
       return NextResponse.json(
@@ -198,12 +218,43 @@ export async function POST(request: Request) {
       );
     }
 
+    if (text.length > MAX_TEXT_LENGTH) {
+      return NextResponse.json(
+        { error: "Nội dung văn bản quá dài (tối đa 20.000 ký tự)." },
+        { status: 400 }
+      );
+    }
+
+    if (fileBase64) {
+      if (fileBase64.length > MAX_BASE64_LENGTH) {
+        return NextResponse.json(
+          { error: "File PDF/Ảnh quá lớn (tối đa 3.5MB). Vui lòng nén nhỏ file rồi thử lại." },
+          { status: 413 }
+        );
+      }
+      if (!ALLOWED_MIME_TYPES.has(fileMimeType)) {
+        return NextResponse.json(
+          { error: "Định dạng file không hỗ trợ. Chỉ nhận PDF, JPG, PNG, WEBP." },
+          { status: 400 }
+        );
+      }
+    }
+
+    // Luôn truy vấn danh mục kho từ Supabase trên server (chống Prompt Injection từ client)
+    const { data: invRows } = await auth.supabase
+      .from("warehouse_inventory")
+      .select("pet_code, color_name, thickness_mm, stock_sheets")
+      .order("pet_code", { ascending: true })
+      .limit(200);
+
+    const catalog = (invRows ?? []) as InventoryCatalogItem[];
+
     if (!isGeminiConfigured()) {
       if (fileBase64 && !text) {
         return NextResponse.json(
           {
             error:
-              "Chức năng đọc file PDF / Ảnh chụp cần cấu hình biến môi trường GEMINI_API_KEY.",
+              "Chức năng đọc file PDF / Ảnh chụp hiện chưa được kích hoạt AI trên máy chủ.",
           },
           { status: 400 }
         );
@@ -217,7 +268,7 @@ export async function POST(request: Request) {
       });
     }
 
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getTodayDateVN();
     const systemInstruction = `Bạn là trợ lý điều phối sản xuất tại xưởng gia công cắt CNC tấm tiêu âm PET Acoustic (CVN Acoustics) tại Việt Nam.
 Nhiệm vụ: Đọc file PDF lệnh sản xuất (ví dụ tạo từ Grok Bot), ảnh chụp hoặc tin nhắn Zalo để trích xuất chính xác thông tin đơn hàng và TOÀN BỘ danh sách các dòng tấm PET cần cắt.
 Ngày hôm nay là: ${todayStr}.
@@ -263,7 +314,7 @@ Trả về JSON hợp lệ theo đúng schema sau (không bọc markdown):
     if (fileBase64) {
       parts.push({
         inlineData: {
-          mimeType: fileMimeType,
+          mimeType: fileMimeType === "image/jpg" ? "image/jpeg" : fileMimeType,
           data: fileBase64,
         },
       });
@@ -276,16 +327,19 @@ Trả về JSON hợp lệ theo đúng schema sau (không bọc markdown):
       temperature: 0.1,
     });
 
-    const parsed = JSON.parse(raw) as ParsedOrderBatchOutput;
+    const parsed = safeParseGeminiJson<Record<string, unknown>>(raw);
     const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
     const normalizedItems: ParsedOrderLineItem[] = rawItems
-      .filter((it) => it && (it.pet_code || "").trim())
+      .filter(
+        (it): it is Record<string, unknown> =>
+          Boolean(it && typeof it === "object" && String((it as Record<string, unknown>).pet_code ?? "").trim())
+      )
       .map((it) => ({
-        pet_code: (it.pet_code || "PET-01").toUpperCase().trim(),
-        color_name: (it.color_name || "").trim(),
+        pet_code: String(it.pet_code ?? "PET-01").toUpperCase().trim(),
+        color_name: String(it.color_name ?? "").trim(),
         thickness_mm: Math.max(1, Math.round(Number(it.thickness_mm) || 9)),
         planned_sheets: Math.max(1, Math.round(Number(it.planned_sheets) || 1)),
-        line_note: (it.line_note || "").trim(),
+        line_note: String(it.line_note ?? "").trim(),
       }));
 
     if (normalizedItems.length === 0) {
@@ -304,6 +358,9 @@ Trả về JSON hợp lệ theo đúng schema sau (không bọc markdown):
       "PAID",
       "APPROVED_EXCEPTION",
     ];
+    const parsedPayment = String(parsed.payment_status ?? "") as PaymentStatus;
+    const rawDue = String(parsed.due_date ?? "").trim();
+    const rawCad = String(parsed.cad_link ?? "").trim();
 
     return NextResponse.json({
       ok: true,
@@ -311,23 +368,22 @@ Trả về JSON hợp lệ theo đúng schema sau (không bọc markdown):
       usedFallback: false,
       data: {
         order_code_base: normalizeOrderCodeBase(parsed.order_code_base),
-        project_name: (parsed.project_name || "").trim(),
-        contract_code: (parsed.contract_code || "").trim(),
-        payment_status: validPayment.includes(parsed.payment_status)
-          ? parsed.payment_status
+        project_name: String(parsed.project_name ?? "").trim(),
+        contract_code: String(parsed.contract_code ?? "").trim(),
+        payment_status: validPayment.includes(parsedPayment)
+          ? parsedPayment
           : "UNPAID",
-        due_date: /^\d{4}-\d{2}-\d{2}$/.test(parsed.due_date || "")
-          ? parsed.due_date
-          : getDefaultDueDate(3),
-        cad_link: (parsed.cad_link || "").trim(),
-        notes: (parsed.notes || "").trim(),
+        due_date: isValidCalendarDate(rawDue) ? rawDue : getDefaultDueDate(3),
+        cad_link: isSafeHttpUrl(rawCad) ? rawCad : "",
+        notes: String(parsed.notes ?? "").trim(),
         ai_summary:
-          parsed.ai_summary ||
+          String(parsed.ai_summary ?? "").trim() ||
           `AI đã đọc được ${normalizedItems.length} dòng vật tư PET.`,
         items: normalizedItems,
       },
     });
   } catch (err) {
+    console.error("parse-order error:", err);
     const msg = err instanceof Error ? err.message : "Lỗi phân tích lệnh PDF/Ảnh.";
     return NextResponse.json({ error: msg }, { status: 500 });
   }

@@ -14,6 +14,8 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { computeInventoryForecast } from "@/lib/ai/factoryAnalytics";
+import { Modal } from "@/components/ui/Modal";
+import { TableSkeleton } from "@/components/ui/Skeleton";
 import {
   TX_TYPE_LABELS,
   formatDateTimeVN,
@@ -22,7 +24,8 @@ import {
 
 export default function InventoryPage() {
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
-  const { currentProfile, inventory, orders, transactions, refreshAll } = useWorkspace();
+  const { currentProfile, inventory, orders, transactions, loading, refreshAll } =
+    useWorkspace();
   const { showToast } = useToast();
 
   const canModify =
@@ -118,7 +121,7 @@ export default function InventoryPage() {
       if (rpcErr) throw rpcErr;
 
       // Cập nhật ngưỡng cảnh báo tồn tối thiểu nếu cần
-      await supabase
+      const { error: metaErr } = await supabase
         .from("warehouse_inventory")
         .update({
           min_stock_sheets: Math.max(0, Number(minStock)),
@@ -126,6 +129,14 @@ export default function InventoryPage() {
         })
         .eq("pet_code", normalizedPet)
         .eq("thickness_mm", Number(thicknessMm));
+
+      if (metaErr) {
+        showToast({
+          type: "warning",
+          title: `Đã đổi số lượng ${normalizedPet}, nhưng chưa lưu được mức tối thiểu`,
+          description: metaErr.message,
+        });
+      }
 
       await refreshAll();
 
@@ -166,16 +177,16 @@ export default function InventoryPage() {
           <button
             type="button"
             onClick={openImportNew}
-            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-700"
+            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-slate-800 transition-colors"
           >
             <Plus className="h-4 w-4" />
-            + Nhập kho / Thêm mã PET
+            Nhập kho / Thêm mã PET
           </button>
         )}
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto whitespace-nowrap">
         <button
           type="button"
           onClick={() => setActiveTab("STOCK")}
@@ -300,7 +311,13 @@ export default function InventoryPage() {
                   </tr>
                 );
               })}
-              {inventory.length === 0 && (
+              {loading && inventory.length === 0 ? (
+                <tr>
+                  <td colSpan={canModify ? 9 : 8} className="p-4">
+                    <TableSkeleton rows={4} />
+                  </td>
+                </tr>
+              ) : inventory.length === 0 ? (
                 <tr>
                   <td
                     colSpan={canModify ? 9 : 8}
@@ -309,7 +326,7 @@ export default function InventoryPage() {
                     Chưa có mã tấm PET nào trong kho.
                   </td>
                 </tr>
-              )}
+              ) : null}
             </tbody>
           </table>
         </div>
@@ -377,9 +394,17 @@ export default function InventoryPage() {
       )}
 
       {/* Modal Import / Adjust */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        disableClose={submitting}
+        ariaLabel={
+          mode === "IMPORT"
+            ? "Nhập kho tấm PET"
+            : "Điều chỉnh tồn kho kiểm kê"
+        }
+      >
+        <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 bg-slate-50 border-b border-slate-200">
               <h3 className="text-base font-extrabold text-slate-900">
                 {mode === "IMPORT"
@@ -389,7 +414,8 @@ export default function InventoryPage() {
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-700"
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                aria-label="Đóng"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -406,8 +432,8 @@ export default function InventoryPage() {
                     required
                     value={petCode}
                     onChange={(e) => setPetCode(e.target.value.toUpperCase())}
-                    placeholder="VD: PET-06"
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold uppercase"
+                    placeholder="VD: BS010"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold uppercase focus:border-slate-900 focus:outline-none"
                   />
                 </div>
                 <div>
@@ -420,7 +446,7 @@ export default function InventoryPage() {
                     required
                     value={thicknessMm}
                     onChange={(e) => setThicknessMm(Number(e.target.value))}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold focus:border-slate-900 focus:outline-none"
                   />
                 </div>
               </div>
@@ -434,7 +460,7 @@ export default function InventoryPage() {
                   value={colorName}
                   onChange={(e) => setColorName(e.target.value)}
                   placeholder="VD: Xám khói (Smoke Grey)"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
                 />
               </div>
 
@@ -476,7 +502,7 @@ export default function InventoryPage() {
                     required
                     value={qtyChange}
                     onChange={(e) => setQtyChange(Number(e.target.value))}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-extrabold"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-extrabold focus:border-slate-900 focus:outline-none"
                   />
                 </div>
                 <div>
@@ -488,7 +514,7 @@ export default function InventoryPage() {
                     min={0}
                     value={minStock}
                     onChange={(e) => setMinStock(Number(e.target.value))}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold focus:border-slate-900 focus:outline-none"
                   />
                 </div>
               </div>
@@ -501,7 +527,7 @@ export default function InventoryPage() {
                   type="text"
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-slate-900 focus:outline-none"
                 />
               </div>
 
@@ -509,22 +535,21 @@ export default function InventoryPage() {
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="rounded-xl bg-blue-600 px-5 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+                  className="rounded-xl bg-slate-900 px-5 py-2 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-60"
                 >
                   {submitting ? "Đang lưu..." : "Lưu thay đổi kho"}
                 </button>
               </div>
             </form>
           </div>
-        </div>
-      )}
+      </Modal>
     </div>
   );
 }

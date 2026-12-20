@@ -10,20 +10,21 @@ const beVietnamPro = Be_Vietnam_Pro({
 });
 
 export const viewport: Viewport = {
-  themeColor: "#0f172a",
+  themeColor: "#F9FAFB",
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
 };
 
 export const metadata: Metadata = {
-  title: "PET-CNC Flow — CVN Acoustics",
+  title: "CVN Flow — CVN Acoustics",
   description:
-    "Ứng dụng điều phối lệnh sản xuất, duyệt xuất kho, vận hành CNC, kiểm soát tồn kho PET và xuất dữ liệu MISA.",
+    "Hệ thống điều hành Dự án QS, Lệnh sản xuất CNC tấm tiêu âm PET, Kho, AI & Xuất dữ liệu MISA.",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "black-translucent",
-    title: "PET-CNC Flow",
+    statusBarStyle: "default",
+    title: "CVN Flow",
   },
   icons: {
     icon: "/icons/icon-192.png",

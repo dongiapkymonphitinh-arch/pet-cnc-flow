@@ -167,9 +167,11 @@ export function evaluateMarginTrafficLight(marginPct: number): {
 export function buildBoqRowsFromCvnNorm(params: {
   normCode: string;
   petCode: string;
+  colorName?: string;
   thicknessMm: number;
   grade: PetGradeCode;
   areaM2: number;
+  sheetAreaM2?: number;
   includeInstall: boolean;
   targetMarginPct?: number;
 }): Array<{
@@ -189,16 +191,19 @@ export function buildBoqRowsFromCvnNorm(params: {
 }> {
   const norm =
     CVN_CORE_NORMS.find((n) => n.code === params.normCode) ?? CVN_CORE_NORMS[0];
-  const gradeInfo = CVN_PET_GRADES[params.grade];
-  const safeArea = Math.max(1, params.areaM2);
-  const sheets = calcSheetsFromArea(
-    safeArea,
-    norm.wastePct,
-    STANDARD_PET_SHEET_AREA_M2
-  );
+  const gradeInfo = CVN_PET_GRADES[params.grade] ?? CVN_PET_GRADES["MAT-B"];
+  const safeArea = Number.isFinite(params.areaM2)
+    ? Math.max(1, params.areaM2)
+    : 1;
+  const safeSheetArea =
+    params.sheetAreaM2 && Number.isFinite(params.sheetAreaM2) && params.sheetAreaM2 > 0
+      ? params.sheetAreaM2
+      : STANDARD_PET_SHEET_AREA_M2;
+  const sheets = calcSheetsFromArea(safeArea, norm.wastePct, safeSheetArea);
+  const rawMargin = Number(params.targetMarginPct ?? 35);
   const margin = Math.min(
     0.7,
-    Math.max(0.05, (params.targetMarginPct ?? 35) / 100)
+    Math.max(0.05, (Number.isFinite(rawMargin) ? rawMargin : 35) / 100)
   );
   const ov = 1 + CVN_PRICING_CONSTANTS.overheadRate;
 
@@ -213,6 +218,11 @@ export function buildBoqRowsFromCvnNorm(params: {
     CVN_PRICING_CONSTANTS.baseSubcontractorRate * norm.kFactor +
       norm.accessoryPerM2
   );
+  const safePetCode = params.petCode.trim().toUpperCase() || "BS010";
+  const safeThick =
+    Number.isFinite(params.thicknessMm) && params.thicknessMm > 0
+      ? Math.round(params.thicknessMm)
+      : 9;
 
   const result: Array<{
     item_name: string;
@@ -230,11 +240,11 @@ export function buildBoqRowsFromCvnNorm(params: {
     note: string;
   }> = [
     {
-      item_name: `[${norm.code}] ${norm.name} — Tấm ${params.petCode} (${gradeInfo.code})`,
+      item_name: `[${norm.code}] ${norm.name} — Tấm ${safePetCode}`,
       category: "PET_PANEL",
-      pet_code: params.petCode.trim().toUpperCase() || "BS010",
-      color_name: gradeInfo.code,
-      thickness_mm: params.thicknessMm || 9,
+      pet_code: safePetCode,
+      color_name: (params.colorName ?? "").trim(),
+      thickness_mm: safeThick,
       area_m2: safeArea,
       waste_pct: norm.wastePct,
       estimated_sheets: sheets,
@@ -242,14 +252,14 @@ export function buildBoqRowsFromCvnNorm(params: {
       quantity: sheets,
       unit_cost: sheetCost,
       unit_price: toSell(sheetCost),
-      note: `Hao hụt chuẩn ${norm.wastePct}% • Khổ hữu dụng 2.88m²/tấm`,
+      note: `${gradeInfo.code} • Hao hụt chuẩn ${norm.wastePct}% • Khổ ${safeSheetArea}m²/tấm`,
     },
     {
       item_name: `[${norm.code}] Gia công cắt CNC (Hệ số G=${norm.cncG})`,
       category: "CNC_SERVICE",
       pet_code: "",
       color_name: "",
-      thickness_mm: params.thicknessMm || 9,
+      thickness_mm: safeThick,
       area_m2: safeArea,
       waste_pct: 0,
       estimated_sheets: 0,
@@ -267,7 +277,7 @@ export function buildBoqRowsFromCvnNorm(params: {
       category: "INSTALLATION",
       pet_code: "",
       color_name: "",
-      thickness_mm: params.thicknessMm || 9,
+      thickness_mm: safeThick,
       area_m2: safeArea,
       waste_pct: 0,
       estimated_sheets: 0,

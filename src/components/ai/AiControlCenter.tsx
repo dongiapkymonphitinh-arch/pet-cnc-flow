@@ -131,12 +131,20 @@ export function AiControlCenter() {
 
   const handleCopyReport = async () => {
     if (!reportText) return;
-    await navigator.clipboard.writeText(reportText);
-    showToast({
-      type: "success",
-      title: "Đã copy nội dung báo cáo",
-      description: "Bạn có thể dán thẳng vào nhóm Zalo Ban Giám Đốc.",
-    });
+    try {
+      await navigator.clipboard.writeText(reportText);
+      showToast({
+        type: "success",
+        title: "Đã copy nội dung báo cáo",
+        description: "Bạn có thể dán thẳng vào nhóm Zalo Ban Giám Đốc.",
+      });
+    } catch {
+      showToast({
+        type: "error",
+        title: "Trình duyệt chặn thao tác copy tự động",
+        description: "Vui lòng bôi đen nội dung báo cáo và nhấn Ctrl + C.",
+      });
+    }
   };
 
   const handleSendChat = async (question?: string) => {
@@ -228,70 +236,70 @@ export function AiControlCenter() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="rounded-2xl bg-gradient-to-r from-slate-900 via-blue-950 to-indigo-900 text-white p-5 sm:p-6 shadow-lg">
+      {/* Minimalist Light Header (hidden when printing report) */}
+      <div className="no-print rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/20 border border-blue-400/30 px-3 py-1 text-xs font-bold text-blue-200">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
               <Sparkles className="h-3.5 w-3.5" />
-              TRÍ TUỆ NHÂN TẠO & TỰ ĐỘNG HÓA XƯỞNG PET
+              Trí tuệ nhân tạo & Tự động hóa xưởng PET
             </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
               Trung tâm Phân tích AI, Báo cáo & Cảnh báo SLA
             </h1>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
-              Biến dữ liệu sản xuất sạch thành báo cáo điều hành cho Sếp, đánh giá KPI công bằng cho thợ, truy vết lỗi gốc và dự báo nhập tấm PET tự động.
+            <p className="text-xs sm:text-sm text-slate-500 max-w-2xl">
+              Tổng hợp dữ liệu sản xuất thành báo cáo điều hành, đánh giá KPI công bằng cho thợ, truy vết lỗi gốc và dự báo nhập tấm PET tự động.
             </p>
           </div>
 
           <div className="grid grid-cols-3 gap-2 text-center shrink-0">
-            <div className="rounded-xl bg-white/10 px-3 py-2">
-              <div className="text-lg font-extrabold text-amber-300">
+            <div className="rounded-xl bg-amber-50 border border-amber-200/80 px-3 py-2">
+              <div className="text-lg font-extrabold text-amber-700 tabular-nums">
                 {slaBreaches.length}
               </div>
-              <div className="text-[11px] text-slate-200">Cảnh báo SLA</div>
+              <div className="text-[11px] font-medium text-amber-900/80">Cảnh báo SLA</div>
             </div>
-            <div className="rounded-xl bg-white/10 px-3 py-2">
-              <div className="text-lg font-extrabold text-rose-300">
+            <div className="rounded-xl bg-rose-50 border border-rose-200/80 px-3 py-2">
+              <div className="text-lg font-extrabold text-rose-700 tabular-nums">
                 {anomalies.length}
               </div>
-              <div className="text-[11px] text-slate-200">Bất thường gốc</div>
+              <div className="text-[11px] font-medium text-rose-900/80">Bất thường gốc</div>
             </div>
-            <div className="rounded-xl bg-white/10 px-3 py-2">
-              <div className="text-lg font-extrabold text-emerald-300">
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200/80 px-3 py-2">
+              <div className="text-lg font-extrabold text-emerald-700 tabular-nums">
                 {
                   inventoryForecast.filter((i) => i.riskLevel === "CRITICAL")
                     .length
                 }
               </div>
-              <div className="text-[11px] text-slate-200">PET sắp hết</div>
+              <div className="text-[11px] font-medium text-emerald-900/80">PET sắp hết</div>
             </div>
           </div>
         </div>
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+      <div className="no-print flex flex-wrap gap-2 border-b border-slate-200 pb-3">
         <button
           type="button"
           onClick={() => setTab("REPORT")}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold transition-colors ${
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors ${
             tab === "REPORT"
-              ? "bg-blue-600 text-white shadow-sm"
-              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+              ? "bg-slate-900 text-white shadow-sm"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
           }`}
         >
           <FileText className="h-4 w-4" />
-          Báo cáo Giám đốc AI
+          Báo cáo điều hành AI
         </button>
 
         <button
           type="button"
           onClick={() => setTab("CHAT")}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold transition-colors ${
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors ${
             tab === "CHAT"
-              ? "bg-blue-600 text-white shadow-sm"
-              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+              ? "bg-slate-900 text-white shadow-sm"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
           }`}
         >
           <MessageSquare className="h-4 w-4" />
@@ -301,10 +309,10 @@ export function AiControlCenter() {
         <button
           type="button"
           onClick={() => setTab("KPI_ROOTCAUSE")}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold transition-colors ${
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors ${
             tab === "KPI_ROOTCAUSE"
-              ? "bg-blue-600 text-white shadow-sm"
-              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+              ? "bg-slate-900 text-white shadow-sm"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
           }`}
         >
           <Award className="h-4 w-4" />
@@ -314,10 +322,10 @@ export function AiControlCenter() {
         <button
           type="button"
           onClick={() => setTab("SLA_FORECAST")}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold transition-colors ${
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors ${
             tab === "SLA_FORECAST"
-              ? "bg-blue-600 text-white shadow-sm"
-              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+              ? "bg-slate-900 text-white shadow-sm"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
           }`}
         >
           <BellRing className="h-4 w-4" />
@@ -328,7 +336,7 @@ export function AiControlCenter() {
       {/* TAB 1: EXECUTIVE REPORT */}
       {tab === "REPORT" && (
         <div className="space-y-4">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="no-print rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold uppercase text-slate-500 mr-1">
                 Kỳ phân tích:
@@ -361,28 +369,30 @@ export function AiControlCenter() {
                 type="button"
                 disabled={reportLoading}
                 onClick={() => void handleGenerateReport(false)}
-                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-blue-700 disabled:opacity-60"
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-slate-800 disabled:opacity-60"
               >
-                <Sparkles className="h-4 w-4" />
-                {reportLoading ? "AI đang phân tích..." : "✨ Tạo Báo cáo AI"}
+                <Sparkles className="h-4 w-4 text-amber-400" />
+                {reportLoading ? "AI đang phân tích..." : "Tạo Báo cáo AI"}
               </button>
 
-              <button
-                type="button"
-                disabled={reportLoading}
-                onClick={() => void handleGenerateReport(true)}
-                className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs sm:text-sm font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-60"
-              >
-                <Send className="h-4 w-4" />
-                Tạo & Gửi Telegram
-              </button>
+              {currentProfile.role !== "GM" && (
+                <button
+                  type="button"
+                  disabled={reportLoading}
+                  onClick={() => void handleGenerateReport(true)}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  <Send className="h-4 w-4" />
+                  Tạo & Gửi Telegram
+                </button>
+              )}
 
               {reportText && (
                 <>
                   <button
                     type="button"
                     onClick={() => void handleCopyReport()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
                   >
                     <Copy className="h-4 w-4" />
                     Copy Zalo
@@ -390,7 +400,7 @@ export function AiControlCenter() {
                   <button
                     type="button"
                     onClick={() => window.print()}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
                   >
                     <Printer className="h-4 w-4" />
                     In / PDF
@@ -401,20 +411,19 @@ export function AiControlCenter() {
           </div>
 
           {reportText ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7 shadow-sm space-y-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7 shadow-sm space-y-4 print:border-0 print:shadow-none print:p-0">
               {reportUsedGemini === false && (
-                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900">
-                  Đang chạy ở chế độ <strong>Thống kê tự động nội bộ</strong>. Thêm{" "}
-                  <code>GEMINI_API_KEY</code> (miễn phí tại Google AI Studio) để AI viết nhận xét chuyên sâu và đọc ảnh Zalo.
+                <div className="no-print rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900">
+                  Đang chạy ở chế độ <strong>Thống kê tự động nội bộ</strong>. Liên hệ quản trị viên để kích hoạt phân tích AI nâng cao.
                 </div>
               )}
               <SimpleMarkdown content={reportText} />
             </div>
           ) : (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-3">
-              <Bot className="h-12 w-12 text-blue-500 mx-auto" />
+              <Bot className="h-12 w-12 text-slate-400 mx-auto" />
               <div className="text-base font-extrabold text-slate-800">
-                Bấm &ldquo;✨ Tạo Báo cáo AI&rdquo; để tổng hợp tức thì
+                Bấm &ldquo;Tạo Báo cáo AI&rdquo; để tổng hợp tức thì
               </div>
               <p className="text-sm text-slate-500 max-w-lg mx-auto">
                 AI sẽ tự động đọc toàn bộ lệnh sản xuất, điểm nghẽn từng khâu, tỷ lệ lỗi cá nhân/hệ thống và tồn kho PET để viết báo cáo chuẩn gửi Ban Giám Đốc.
@@ -427,7 +436,7 @@ export function AiControlCenter() {
       {/* TAB 2: CHAT WITH DATA */}
       {tab === "CHAT" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white shadow-sm flex flex-col h-[540px]">
+          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white shadow-sm flex flex-col h-[60vh] min-h-[380px] max-h-[560px]">
             <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
               {chatMessages.map((msg, i) => (
                 <div
@@ -707,18 +716,17 @@ export function AiControlCenter() {
                 </p>
               </div>
 
-              {(currentProfile.role === "MANAGER" ||
-                currentProfile.role === "GM") && (
+              {currentProfile.role === "MANAGER" && (
                 <button
                   type="button"
                   disabled={scanningSla}
                   onClick={() => void handleTriggerSlaWatchdog()}
-                  className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-600 px-4 py-2 text-xs sm:text-sm font-extrabold text-slate-950 disabled:opacity-60"
+                  className="inline-flex items-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs sm:text-sm font-bold text-white disabled:opacity-60"
                 >
                   <Send className="h-4 w-4" />
                   {scanningSla
                     ? "Đang quét..."
-                    : "Quét & Gửi cảnh báo Telegram ngay"}
+                    : "Quét & Gửi cảnh báo ngay"}
                 </button>
               )}
             </div>

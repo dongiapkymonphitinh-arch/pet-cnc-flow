@@ -11,9 +11,11 @@ import {
   FileSpreadsheet,
   Home,
   LogOut,
+  MoreHorizontal,
   RefreshCw,
   Sparkles,
   WifiOff,
+  X,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
@@ -72,7 +74,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     href: "/dashboard",
-    label: "Báo cáo Sếp",
+    label: "Báo cáo điều hành",
     shortLabel: "Báo cáo",
     group: "ADMIN",
     icon: BarChart3,
@@ -94,7 +96,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/orders": "Danh sách Lệnh Sản Xuất",
   "/inventory": "Tồn kho nguyên liệu PET",
   "/misa-export": "Xuất chứng từ MISA & Lịch sử kho",
-  "/dashboard": "Dashboard Ban Giám Đốc",
+  "/dashboard": "Báo cáo điều hành",
   "/ai-assistant": "Trung tâm Trợ lý AI",
 };
 
@@ -117,6 +119,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     loading,
   } = useWorkspace();
   const [loggingOut, setLoggingOut] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
   const visibleNav = useMemo(
     () => NAV_ITEMS.filter((item) => item.roles.includes(currentProfile.role)),
@@ -126,6 +129,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const qsNav = visibleNav.filter((i) => i.group === "QS");
   const opsNav = visibleNav.filter((i) => i.group === "OPS");
   const adminNav = visibleNav.filter((i) => i.group === "ADMIN");
+
+  const hasOverflowMobileNav = visibleNav.length > 5;
+  const mobilePrimaryNav = hasOverflowMobileNav
+    ? visibleNav.slice(0, 4)
+    : visibleNav;
+  const mobileOverflowNav = hasOverflowMobileNav ? visibleNav.slice(4) : [];
+  const isOverflowActive = mobileOverflowNav.some((item) =>
+    item.href === "/" ? pathname === "/" : pathname.startsWith(item.href)
+  );
 
   const badges = useMemo(() => {
     let myPending = 0;
@@ -137,6 +149,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       myPending = orders.filter((o) => o.status === "PENDING_CNC").length;
     } else if (currentProfile.role === "MANAGER") {
       myPending = orders.filter((o) => o.status === "REJECTED").length;
+    } else if (currentProfile.role === "QS") {
+      myPending = qsProjects.filter(
+        (p) => p.status === "DRAFT" || p.status === "QUOTED"
+      ).length;
     }
 
     const activeOrders = orders.filter(
@@ -176,7 +192,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const renderNavLink = (item: NavItem) => {
+  const renderNavLink = (item: NavItem, onNavigate?: () => void) => {
     const active =
       item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
     const Icon = item.icon;
@@ -188,7 +204,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         key={item.href}
         href={item.href}
         prefetch={true}
-        className={`group flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[13px] font-semibold transition-all whitespace-nowrap ${
+        onClick={onNavigate}
+        className={`group flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-[13px] font-semibold transition-all whitespace-nowrap ${
           active
             ? "bg-slate-900 text-white shadow-sm"
             : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
@@ -224,8 +241,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="min-h-screen flex bg-[#F8FAFC]">
-      {/* Desktop Minimalist Light Sidebar (Linear / Stripe style) */}
+    <div className="min-h-screen flex bg-[#F9FAFB]">
+      {/* Desktop Minimalist Light Sidebar */}
       <aside className="no-print hidden lg:flex lg:flex-col lg:w-60 lg:fixed lg:inset-y-0 lg:left-0 bg-white border-r border-slate-200/80 z-40">
         {/* Brand Lockup */}
         <div className="h-14 px-4 flex items-center gap-2.5 border-b border-slate-100 shrink-0">
@@ -249,7 +266,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Dự án & QS
               </div>
-              {qsNav.map(renderNavLink)}
+              {qsNav.map((item) => renderNavLink(item))}
             </div>
           )}
 
@@ -257,7 +274,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
               Vận hành xưởng
             </div>
-            {opsNav.map(renderNavLink)}
+            {opsNav.map((item) => renderNavLink(item))}
           </div>
 
           {adminNav.length > 0 && (
@@ -265,12 +282,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="px-3 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 Tài chính & AI
               </div>
-              {adminNav.map(renderNavLink)}
+              {adminNav.map((item) => renderNavLink(item))}
             </div>
           )}
         </div>
 
-        {/* Bottom Push + Realtime + User */}
+        {/* Bottom Push + User */}
         <div className="p-3 border-t border-slate-100 space-y-2 shrink-0 bg-white">
           <PushNotificationToggle variant="sidebar" />
 
@@ -304,7 +321,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Column */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-60 pb-20 lg:pb-0">
+      <div className="flex-1 flex flex-col min-w-0 lg:pl-60 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0 print:pl-0 print:pb-0">
         {/* Slim Glassmorphic Top Header */}
         <header className="no-print sticky top-0 z-30 h-14 border-b border-slate-200/70 bg-white/85 backdrop-blur-md px-3 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -314,8 +331,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               CVN
             </Link>
-            <div className="text-sm font-bold text-slate-800 truncate">
-              {pageTitle}
+            <div className="min-w-0 leading-tight">
+              <div className="text-sm font-bold text-slate-800 truncate">
+                {pageTitle}
+              </div>
+              <div className="lg:hidden text-[10px] font-medium text-slate-400 truncate">
+                {currentProfile.full_name} • {ROLE_LABELS[currentProfile.role]}
+              </div>
             </div>
           </div>
 
@@ -329,6 +351,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   ? "bg-emerald-50/80 text-emerald-700 border-emerald-200/70"
                   : "bg-amber-50 text-amber-700 border-amber-200"
               }`}
+              title={
+                realtimeStatus === "connected"
+                  ? "Đã kết nối đồng bộ thời gian thực"
+                  : "Đang kết nối lại..."
+              }
             >
               {realtimeStatus === "connected" ? (
                 <>
@@ -349,9 +376,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               disabled={loading}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-50"
               title="Làm mới dữ liệu"
+              aria-label="Làm mới dữ liệu"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${loading ? "animate-spin text-slate-900" : ""}`}
+                className={`h-3.5 w-3.5 ${
+                  loading ? "animate-spin text-slate-900" : ""
+                }`}
               />
               <span className="hidden sm:inline">Làm mới</span>
             </button>
@@ -363,6 +393,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 disabled={loggingOut}
                 className="p-1.5 rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600"
                 aria-label="Đăng xuất"
+                title="Đăng xuất"
               >
                 <LogOut className="h-4 w-4" />
               </button>
@@ -371,27 +402,93 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Main Workspace Content */}
-        <main className="flex-1 mx-auto w-full max-w-6xl px-3 sm:px-6 py-6 animate-fade-in">
+        <main className="flex-1 mx-auto w-full max-w-6xl px-3 sm:px-6 py-6 animate-fade-in print:max-w-none print:px-0 print:py-0">
           {children}
         </main>
       </div>
 
-      {/* Minimal Mobile Bottom Dock */}
-      <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/80 flex items-center justify-around h-16 px-1">
-        {visibleNav.slice(0, 5).map((item) => {
+      {/* Mobile "Thêm" Bottom Sheet for Overflow Routes */}
+      {mobileMoreOpen && (
+        <div
+          className="no-print lg:hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px] flex items-end"
+          onClick={() => setMobileMoreOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu mở rộng"
+        >
+          <div
+            className="w-full rounded-t-3xl bg-white border-t border-slate-200 p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-9 w-9 rounded-xl bg-slate-900 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                  {getInitials(currentProfile.full_name)}
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <div className="text-sm font-bold text-slate-900 truncate">
+                    {currentProfile.full_name}
+                  </div>
+                  <div className="text-xs text-slate-500 truncate">
+                    {ROLE_LABELS[currentProfile.role]}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                className="p-2 rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Đóng menu"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              {mobileOverflowNav.map((item) =>
+                renderNavLink(item, () => setMobileMoreOpen(false))
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+              <div className="flex-1">
+                <PushNotificationToggle variant="sidebar" />
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Đăng xuất
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Minimal Mobile Bottom Dock with Safe Area */}
+      <nav className="no-print lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/80 flex items-center justify-around pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom))] px-1">
+        {mobilePrimaryNav.map((item) => {
           const active =
             item.href === "/"
               ? pathname === "/"
               : pathname.startsWith(item.href);
           const Icon = item.icon;
-          const count = item.href === "/" ? badges.myPending : 0;
+          const count =
+            item.href === "/"
+              ? badges.myPending
+              : item.href === "/inventory"
+              ? badges.lowStock
+              : 0;
 
           return (
             <Link
               key={item.href}
               href={item.href}
               prefetch={true}
-              className={`relative flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 rounded-xl min-w-[56px] text-[10px] font-bold transition-colors ${
+              className={`relative flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 rounded-xl min-w-[56px] min-h-[48px] text-[10px] font-bold transition-colors ${
                 active
                   ? "text-slate-900 bg-slate-100"
                   : "text-slate-400 hover:text-slate-700"
@@ -407,6 +504,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
           );
         })}
+
+        {hasOverflowMobileNav && (
+          <button
+            type="button"
+            onClick={() => setMobileMoreOpen(true)}
+            className={`relative flex flex-col items-center justify-center gap-0.5 px-2 py-1.5 rounded-xl min-w-[56px] min-h-[48px] text-[10px] font-bold transition-colors ${
+              isOverflowActive || mobileMoreOpen
+                ? "text-slate-900 bg-slate-100"
+                : "text-slate-400 hover:text-slate-700"
+            }`}
+            aria-label="Mở thêm chức năng"
+          >
+            <MoreHorizontal className="h-5 w-5" />
+            <span>Thêm</span>
+          </button>
+        )}
       </nav>
     </div>
   );

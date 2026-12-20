@@ -1,6 +1,7 @@
 import {
   DEFECT_CATEGORY_LABELS,
   STATUS_LABELS,
+  toVietnamDateString,
   type OrderStatus,
   type ProductionOrder,
   type Profile,
@@ -250,27 +251,29 @@ export function detectSlaBreaches(
       }
     }
 
-    // Cảnh báo trễ hạn / sát hạn trong vòng 24 giờ
-    const dueEndMs = new Date(`${o.due_date}T23:59:59`).getTime();
-    const hoursLeft = (dueEndMs - nowMs) / 3600000;
-    if (hoursLeft <= 24) {
-      const overdue = hoursLeft < 0;
-      breaches.push({
-        id: `${o.id}-DUE`,
-        orderCode: o.order_code,
-        projectName: o.project_name,
-        type: "DUE_SOON_OR_OVERDUE",
-        severity: "HIGH",
-        targetRole: "@Quản lý",
-        hoursElapsed: overdue ? Number(Math.abs(hoursLeft).toFixed(1)) : 0,
-        message: overdue
-          ? `ĐÃ QUÁ HẠN ${Math.abs(hoursLeft).toFixed(0)} giờ (${
-              STATUS_LABELS[o.status]
-            }).`
-          : `Sắp đến hạn giao trong ${Math.max(1, Math.round(hoursLeft))} giờ (${
-              STATUS_LABELS[o.status]
-            }).`,
-      });
+    // Cảnh báo trễ hạn / sát hạn trong vòng 24 giờ theo múi giờ Việt Nam (UTC+7)
+    const dueEndMs = new Date(`${o.due_date}T23:59:59+07:00`).getTime();
+    if (!Number.isNaN(dueEndMs)) {
+      const hoursLeft = (dueEndMs - nowMs) / 3600000;
+      if (hoursLeft <= 24) {
+        const overdue = hoursLeft < 0;
+        breaches.push({
+          id: `${o.id}-DUE`,
+          orderCode: o.order_code,
+          projectName: o.project_name,
+          type: "DUE_SOON_OR_OVERDUE",
+          severity: "HIGH",
+          targetRole: "@Quản lý",
+          hoursElapsed: overdue ? Number(Math.abs(hoursLeft).toFixed(1)) : 0,
+          message: overdue
+            ? `ĐÃ QUÁ HẠN ${Math.abs(hoursLeft).toFixed(0)} giờ (${
+                STATUS_LABELS[o.status]
+              }).`
+            : `Sắp đến hạn giao trong ${Math.max(1, Math.round(hoursLeft))} giờ (${
+                STATUS_LABELS[o.status]
+              }).`,
+        });
+      }
     }
   }
 
@@ -410,7 +413,7 @@ export function computeFairKpiAndAnomalies(
           sheets: 0,
         };
       }
-      if (cat === "MATERIAL_DEFECT" || defect > 0) {
+      if (cat === "MATERIAL_DEFECT") {
         materialDefectByPet[petKey].orders.add(o.order_code);
         if (o.cnc_operator_id) {
           materialDefectByPet[petKey].operators.add(o.cnc_operator_id);
@@ -449,21 +452,20 @@ export function computeFairKpiAndAnomalies(
       }
     }
 
-    if (o.cnc_completed_at && o.cnc_completed_at.slice(0, 10) <= o.due_date) {
+    if (
+      o.cnc_completed_at &&
+      toVietnamDateString(o.cnc_completed_at) <= o.due_date
+    ) {
       row.onTimeCount += 1;
     }
 
     if (o.cnc_received_at && o.cnc_completed_at) {
-      const mins = Math.max(
-        0,
-        Math.round(
-          (new Date(o.cnc_completed_at).getTime() -
-            new Date(o.cnc_received_at).getTime()) /
-            60000
-        )
-      );
-      row.totalCutMins += mins;
-      row.timedOrders += 1;
+      const startMs = new Date(o.cnc_received_at).getTime();
+      const endMs = new Date(o.cnc_completed_at).getTime();
+      if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs >= startMs) {
+        row.totalCutMins += Math.round((endMs - startMs) / 60000);
+        row.timedOrders += 1;
+      }
     }
   }
 
@@ -588,11 +590,16 @@ export function buildFactoryContextSummary(
 
   for (const o of orders) {
     counts[o.status] += 1;
-    totalPlannedSheets += o.planned_sheets;
+    if (o.status !== "REJECTED") {
+      totalPlannedSheets += o.planned_sheets;
+    }
     if (o.status === "COMPLETED") {
       totalActualSheets += o.actual_sheets ?? o.planned_sheets;
       totalDefectSheets += o.defect_sheets ?? 0;
-      if (o.cnc_completed_at && o.cnc_completed_at.slice(0, 10) <= o.due_date) {
+      if (
+        o.cnc_completed_at &&
+        toVietnamDateString(o.cnc_completed_at) <= o.due_date
+      ) {
         onTimeCompleted += 1;
       }
     }
@@ -680,7 +687,9 @@ export function buildDeterministicExecutiveReport(
     "",
     "### 1. Tổng quan Hiệu suất & Điểm sáng",
     `- **Tổng số lệnh sản xuất:** ${totals.ordersCount} lệnh (Đã hoàn thành: **${totals.completedCount}**, Bị từ chối: ${totals.rejectedCount}).`,
-    `- **Tỷ lệ giao hàng đúng hạn (OTD):** **${totals.otdRatePct}%**.`,
+    `- **Tỷ lệ giao hàng đúng hạn (OTD):** **${
+      totals.completedCount > 0 ? `${totals.otdRatePct}%` : "Chưa có đơn hoàn thành"
+    }**.`,
     `- **Sản lượng tấm PET thực cắt:** **${totals.totalActualSheets} tấm** (Lỗi/hao hụt: **${totals.totalDefectSheets} tấm** — tỷ lệ **${totals.defectRatePct}%**).`,
     topOperator
       ? `- **Nhân sự CNC tiêu biểu:** **${topOperator.name}** đạt **${topOperator.fairScore}/100 điểm** (${topOperator.ordersCompleted} đơn, ${topOperator.totalSheets} tấm, lỗi cá nhân ${topOperator.personalDefectRatePct}% — ${topOperator.tier}).`

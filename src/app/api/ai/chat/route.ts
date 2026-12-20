@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { requireActiveProfile } from "@/lib/supabase/authGuard";
 import { buildFactoryContextSummary } from "@/lib/ai/factoryAnalytics";
 import { callGemini, isGeminiConfigured, type GeminiContent } from "@/lib/ai/gemini";
 import type { ProductionOrder, Profile, WarehouseInventory } from "@/lib/types";
@@ -11,51 +11,67 @@ interface ChatMessageInput {
 
 export async function POST(request: Request) {
   try {
-    const supabase = await createSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const auth = await requireActiveProfile(
+      ["GM", "MANAGER", "ACCOUNTANT", "QS"],
+      "Chức năng Trợ lý AI chỉ dành cho Ban Giám Đốc, Quản lý, Kỹ sư QS và Kế toán."
+    );
+    if (!auth.ok) return auth.response;
 
-    if (!user) {
-      return NextResponse.json({ error: "Chưa đăng nhập." }, { status: 401 });
-    }
+    const body = (await request.json().catch(() => null)) as {
+      messages?: unknown;
+    } | null;
 
-    const { data: myProfile } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (
-      !myProfile ||
-      !["GM", "MANAGER", "ACCOUNTANT", "QS"].includes(myProfile.role)
-    ) {
-      return NextResponse.json(
-        { error: "Chức năng Trợ lý AI chỉ dành cho Ban Giám Đốc, Quản lý và Kế toán." },
-        { status: 403 }
-      );
-    }
-
-    const body = (await request.json()) as { messages?: ChatMessageInput[] };
-    const messages = body.messages ?? [];
-    if (messages.length === 0) {
+    if (!body || !Array.isArray(body.messages) || body.messages.length === 0) {
       return NextResponse.json(
         { error: "Thiếu nội dung câu hỏi." },
         { status: 400 }
       );
     }
 
+    const sanitizedMessages: ChatMessageInput[] = body.messages
+      .slice(-10)
+      .filter(
+        (m): m is ChatMessageInput =>
+          Boolean(
+            m &&
+              typeof m === "object" &&
+              ((m as ChatMessageInput).role === "user" ||
+                (m as ChatMessageInput).role === "assistant") &&
+              typeof (m as ChatMessageInput).content === "string" &&
+              (m as ChatMessageInput).content.trim().length > 0
+          )
+      )
+      .map((m) => ({
+        role: m.role,
+        content: m.content.trim().slice(0, 2000),
+      }));
+
+    if (sanitizedMessages.length === 0) {
+      return NextResponse.json(
+        { error: "Nội dung câu hỏi không hợp lệ." },
+        { status: 400 }
+      );
+    }
+
     const [ordersRes, invRes, profilesRes] = await Promise.all([
-      supabase
+      auth.supabase
         .from("production_orders")
         .select("*")
-        .order("created_at", { ascending: false }),
-      supabase
+        .order("created_at", { ascending: false })
+        .limit(500),
+      auth.supabase
         .from("warehouse_inventory")
         .select("*")
         .order("pet_code", { ascending: true }),
-      supabase.from("profiles").select("*"),
+      auth.supabase.from("profiles").select("*"),
     ]);
+
+    if (ordersRes.error || invRes.error || profilesRes.error) {
+      return NextResponse.json(
+        { error: "Không thể tải dữ liệu xưởng từ cơ sở dữ liệu." },
+        { status: 500 }
+      );
+    }
 
     const allOrders = (ordersRes.data ?? []) as ProductionOrder[];
     const inventory = (invRes.data ?? []) as WarehouseInventory[];
@@ -77,8 +93,12 @@ export async function POST(request: Request) {
         (i) => i.riskLevel === "CRITICAL"
       );
       const reply = [
-        "### 💡 Trả lời nhanh từ dữ liệu xưởng (Chưa bật Gemini API)",
-        `- **Tổng lệnh SX:** ${summary.totals.ordersCount} lệnh (Hoàn thành: ${summary.totals.completedCount}, OTD: **${summary.totals.otdRatePct}%**).`,
+        "### Trả lời nhanh từ dữ liệu xưởng",
+        `- **Tổng lệnh SX:** ${summary.totals.ordersCount} lệnh (Hoàn thành: ${summary.totals.completedCount}, OTD: **${
+          summary.totals.completedCount > 0
+            ? `${summary.totals.otdRatePct}%`
+            : "Chưa có dữ liệu"
+        }**).`,
         `- **Sản lượng thực cắt:** ${summary.totals.totalActualSheets} tấm (Lỗi: ${summary.totals.totalDefectSheets} tấm — **${summary.totals.defectRatePct}%**).`,
         `- **Khâu nghẽn cổ chai lâu nhất:** ${summary.bottlenecks.bottleneckStage} (${summary.bottlenecks.bottleneckHours} giờ).`,
         `- **Cảnh báo SLA hiện tại:** ${summary.slaBreaches.length} đơn cần chú ý.`,
@@ -88,8 +108,6 @@ export async function POST(request: Request) {
         crit.length > 0
           ? `- **Mã PET sắp hết hàng:** ${crit.map((c) => `${c.pet_code} (còn ${c.stock_sheets})`).join(", ")}.`
           : "- **Tồn kho PET:** Các mã hiện đều ở mức an toàn.",
-        "",
-        "👉 *Để hỏi đáp tự do mọi câu hỏi chi tiết hơn, vui lòng thêm biến môi trường `GEMINI_API_KEY` (miễn phí tại Google AI Studio).* ",
       ]
         .filter(Boolean)
         .join("\n");
@@ -97,7 +115,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, usedGemini: false, reply });
     }
 
-    const systemInstruction = `Bạn là Trợ lý AI Phân tích Dữ liệu Xưởng PET-CNC Flow.
+    const systemInstruction = `Bạn là Trợ lý AI Phân tích Dữ liệu Xưởng CVN Flow.
 Quy tắc BẮT BUỘC:
 1. Chỉ trả lời dựa trên dữ liệu thực tế JSON đính kèm dưới đây. Nếu thông tin không có trong dữ liệu, nói rõ "Trong dữ liệu hiện tại chưa có thông tin này".
 2. Luôn dẫn chứng cụ thể mã đơn (VD: LSX-...), mã PET, tên nhân sự và con số chính xác.
@@ -107,7 +125,7 @@ Quy tắc BẮT BUỘC:
 DỮ LIỆU XƯỞNG THỜI GIAN THỰC:
 ${JSON.stringify(summary)}`;
 
-    const contents: GeminiContent[] = messages.slice(-10).map((m) => ({
+    const contents: GeminiContent[] = sanitizedMessages.map((m) => ({
       role: m.role === "assistant" ? "model" : "user",
       parts: [{ text: m.content }],
     }));
@@ -120,6 +138,7 @@ ${JSON.stringify(summary)}`;
 
     return NextResponse.json({ ok: true, usedGemini: true, reply });
   } catch (err) {
+    console.error("ai chat error:", err);
     const msg = err instanceof Error ? err.message : "Lỗi xử lý chat AI.";
     return NextResponse.json({ error: msg }, { status: 500 });
   }

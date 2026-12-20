@@ -16,9 +16,11 @@ import {
   ROLE_LABELS,
   formatDateTimeVN,
   formatDateVN,
+  safeExternalUrl,
   type ProductionOrder,
   type UserRole,
 } from "@/lib/types";
+import { Modal } from "@/components/ui/Modal";
 import {
   OrderStatusBadge,
   OverdueBadge,
@@ -34,9 +36,15 @@ export function AuditTrailModal({ order, onClose }: AuditTrailModalProps) {
   if (!order) return null;
 
   const logs = Array.isArray(order.audit_logs) ? order.audit_logs : [];
+  const safeCad = safeExternalUrl(order.cad_link);
+  const safePhoto = safeExternalUrl(order.warehouse_photo_url);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
+    <Modal
+      open={Boolean(order)}
+      onClose={onClose}
+      ariaLabel={`Dấu vết điện tử lệnh ${order.order_code}`}
+    >
       <div className="w-full max-w-2xl rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden my-auto">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 bg-slate-50">
@@ -139,13 +147,13 @@ export function AuditTrailModal({ order, onClose }: AuditTrailModalProps) {
               </div>
             </div>
 
-            {order.cad_link && (
+            {safeCad && (
               <div className="pt-1">
                 <a
-                  href={order.cad_link}
+                  href={safeCad}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:underline"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 underline underline-offset-2 hover:text-blue-700"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   Mở File CAD / DXF FINAL
@@ -170,20 +178,20 @@ export function AuditTrailModal({ order, onClose }: AuditTrailModalProps) {
           </div>
 
           {/* Warehouse Handover Photo */}
-          {order.warehouse_photo_url && (
+          {safePhoto && (
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 uppercase tracking-wider">
                 <ImageIcon className="h-4 w-4 text-amber-600" />
                 Ảnh chụp bàn giao vật tư từ Thủ kho
               </div>
               <a
-                href={order.warehouse_photo_url}
+                href={safePhoto}
                 target="_blank"
                 rel="noreferrer"
                 className="block rounded-xl overflow-hidden border border-slate-200 max-h-60 bg-slate-100"
               >
                 <img
-                  src={order.warehouse_photo_url}
+                  src={safePhoto}
                   alt={`Ảnh bàn giao lệnh ${order.order_code}`}
                   className="w-full max-h-60 object-contain"
                 />
@@ -244,6 +252,6 @@ export function AuditTrailModal({ order, onClose }: AuditTrailModalProps) {
           </div>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

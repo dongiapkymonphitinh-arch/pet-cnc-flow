@@ -1,7 +1,39 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import { getSupabaseEnv, isSupabaseConfigured } from "@/lib/supabase/config";
 
-export function middleware(request: NextRequest) {
+function getJwtExpFromCookies(request: NextRequest): number | null {
+  try {
+    const authCookies = request.cookies
+      .getAll()
+      .filter((c) => c.name.startsWith("sb-") && c.name.includes("auth-token"))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    if (authCookies.length === 0) return null;
+
+    let combined = authCookies.map((c) => c.value).join("");
+    if (combined.startsWith("base64-")) {
+      const b64 = combined.slice(7).replace(/-/g, "+").replace(/_/g, "/");
+      combined = atob(b64);
+    }
+
+    const parsed = JSON.parse(combined) as { access_token?: string };
+    const token = parsed?.access_token;
+    if (!token || typeof token !== "string") return null;
+
+    const parts = token.split(".");
+    if (parts.length !== 3) return null;
+
+    const payloadB64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = payloadB64 + "=".repeat((4 - (payloadB64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded)) as { exp?: number };
+    return typeof payload.exp === "number" ? payload.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   if (!isSupabaseConfigured()) {
@@ -18,16 +50,53 @@ export function middleware(request: NextRequest) {
     pathname === "/manifest.json" ||
     pathname.startsWith("/icons/");
 
-  // Kiểm tra cookie phiên Supabase tại Edge (0ms — tránh gọi mạng trùng lặp sang Hàn Quốc mỗi lần chuyển tab).
-  // Xác thực chặt chẽ auth.getUser() vẫn chạy ở Server Layout & từng API Route.
   const hasSupabaseSession = request.cookies
     .getAll()
-    .some((c) => c.name.startsWith("sb-") && c.name.includes("auth-token") && c.value.length > 10);
+    .some(
+      (c) =>
+        c.name.startsWith("sb-") &&
+        c.name.includes("auth-token") &&
+        c.value.length > 10
+    );
 
   if (!hasSupabaseSession && !isAuthRoute && !isApiRoute && !isPwaAsset) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", pathname);
     return NextResponse.redirect(loginUrl);
+  }
+
+  // Giữ tốc độ 0ms khi JWT vẫn còn hạn > 2 phút; chỉ gọi Supabase SSR refresh khi sắp/đã hết hạn
+  if (hasSupabaseSession && !isApiRoute && !isPwaAsset) {
+    const exp = getJwtExpFromCookies(request);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (exp === null || exp - nowSec < 120) {
+      let response = NextResponse.next({ request });
+      const { url, anonKey } = getSupabaseEnv();
+      const supabase = createServerClient(url, anonKey, {
+        cookies: {
+          getAll() {
+            return request.cookies.getAll();
+          },
+          setAll(
+            cookiesToSet: {
+              name: string;
+              value: string;
+              options: CookieOptions;
+            }[]
+          ) {
+            cookiesToSet.forEach(({ name, value }) =>
+              request.cookies.set(name, value)
+            );
+            response = NextResponse.next({ request });
+            cookiesToSet.forEach(({ name, value, options }) =>
+              response.cookies.set(name, value, options)
+            );
+          },
+        },
+      });
+      await supabase.auth.getUser().catch(() => null);
+      return response;
+    }
   }
 
   return NextResponse.next();

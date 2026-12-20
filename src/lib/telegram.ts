@@ -14,14 +14,20 @@ export interface TelegramNotifyPayload {
   targetRoles?: UserRole[];
 }
 
-export async function notifyTelegram(payload: TelegramNotifyPayload): Promise<void> {
+export async function notifyTelegram(payload: TelegramNotifyPayload): Promise<boolean> {
   try {
-    await fetch("/api/telegram", {
+    const res = await fetch("/api/telegram", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-  } catch {
-    // Thông báo chạy nền không làm gián đoạn thao tác sản xuất chính.
+    if (!res.ok) {
+      console.warn("notifyTelegram non-2xx:", res.status, payload.event);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn("notifyTelegram error:", err);
+    return false;
   }
 }

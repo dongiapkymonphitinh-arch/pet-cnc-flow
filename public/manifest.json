@@ -1,25 +1,37 @@
 {
-  "name": "PET-CNC Flow — CVN Acoustics",
-  "short_name": "PET-CNC Flow",
-  "description": "Ứng dụng điều phối sản xuất & cắt CNC tấm tiêu âm PET không giấy tờ",
+  "name": "CVN Flow — CVN Acoustics",
+  "short_name": "CVN Flow",
+  "description": "Ứng dụng điều hành Dự án QS, Sản xuất CNC tấm PET, Kho & AI nội bộ",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#020617",
-  "theme_color": "#0f172a",
+  "background_color": "#F9FAFB",
+  "theme_color": "#F9FAFB",
   "icons": [
     {
       "src": "/icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

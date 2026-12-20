@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   Eye,
   EyeOff,
+  Loader2,
   Lock,
   LogIn,
   Mail,
@@ -52,7 +53,18 @@ export default function LoginPage() {
         return;
       }
 
-      router.push("/");
+      // Hỗ trợ quay lại đúng đường dẫn ban đầu từ ?next= (chống open redirect)
+      const params =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search)
+          : null;
+      const rawNext = params?.get("next") ?? "";
+      const safeNext =
+        rawNext.startsWith("/") && !rawNext.startsWith("//") && rawNext !== "/login"
+          ? rawNext
+          : "/";
+
+      router.push(safeNext);
       router.refresh();
     } catch (err) {
       setError(
@@ -64,7 +76,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4">
+    <div className="min-h-screen bg-[#F9FAFB] flex items-center justify-center p-4">
       <div className="w-full max-w-md space-y-6 animate-fade-in">
         {/* Minimalist CVN Brand Header */}
         <div className="text-center space-y-3">
@@ -165,7 +177,11 @@ export default function LoginPage() {
               disabled={loading}
               className="touch-btn w-full inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-slate-800 disabled:opacity-60 transition-colors"
             >
-              <LogIn className="h-4 w-4" />
+              {loading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <LogIn className="h-4 w-4" />
+              )}
               {loading ? "Đang xác thực..." : "Đăng nhập hệ thống"}
             </button>
           </form>

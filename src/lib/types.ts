@@ -309,11 +309,59 @@ export const TX_TYPE_LABELS: Record<InventoryTxType, string> = {
   CNC_RECONCILE: "Cân đối sau cắt CNC",
 };
 
+export const VN_TIMEZONE = "Asia/Ho_Chi_Minh";
+
+export function toVietnamDateString(
+  isoOrDate: string | Date | null | undefined
+): string {
+  if (!isoOrDate) return "";
+  if (typeof isoOrDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(isoOrDate)) {
+    return isoOrDate;
+  }
+  const d = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: VN_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+}
+
+export function getTodayDateVN(): string {
+  return toVietnamDateString(new Date());
+}
+
+export function getVietnamMonthStart(): string {
+  const today = getTodayDateVN();
+  return `${today.slice(0, 8)}01`;
+}
+
+export function isSafeHttpUrl(raw: string | null | undefined): boolean {
+  const val = (raw ?? "").trim();
+  if (!val) return false;
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export function safeExternalUrl(raw: string | null | undefined): string | null {
+  const val = (raw ?? "").trim();
+  return isSafeHttpUrl(val) ? val : null;
+}
+
 export function formatDateVN(isoOrDate: string | null | undefined): string {
   if (!isoOrDate) return "—";
-  const d = new Date(isoOrDate);
+  const d =
+    /^\d{4}-\d{2}-\d{2}$/.test(isoOrDate)
+      ? new Date(`${isoOrDate}T00:00:00+07:00`)
+      : new Date(isoOrDate);
   if (Number.isNaN(d.getTime())) return isoOrDate;
   return new Intl.DateTimeFormat("vi-VN", {
+    timeZone: VN_TIMEZONE,
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
@@ -325,6 +373,7 @@ export function formatDateTimeVN(iso: string | null | undefined): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return new Intl.DateTimeFormat("vi-VN", {
+    timeZone: VN_TIMEZONE,
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
@@ -335,7 +384,8 @@ export function formatDateTimeVN(iso: string | null | undefined): string {
 }
 
 export function formatVnd(amount: number | null | undefined): string {
-  const num = Number(amount || 0);
+  const raw = Number(amount ?? 0);
+  const num = Number.isFinite(raw) ? raw : 0;
   return new Intl.NumberFormat("vi-VN", {
     style: "currency",
     currency: "VND",
@@ -347,6 +397,7 @@ export function isOrderOverdue(
   order: Pick<ProductionOrder, "due_date" | "status">
 ): boolean {
   if (order.status === "COMPLETED" || order.status === "REJECTED") return false;
-  const todayStr = new Date().toISOString().slice(0, 10);
+  if (!order.due_date) return false;
+  const todayStr = getTodayDateVN();
   return order.due_date < todayStr;
 }

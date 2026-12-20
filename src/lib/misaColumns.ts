@@ -3,6 +3,9 @@ import {
   DEFECT_GROUP_MAP,
   PAYMENT_LABELS,
   STATUS_LABELS,
+  VN_TIMEZONE,
+  getTodayDateVN,
+  toVietnamDateString,
   type ProductionOrder,
   type Profile,
 } from "./types";
@@ -18,10 +21,12 @@ function formatIsoToDdMmYyyy(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  const dd = String(d.getDate()).padStart(2, "0");
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const yyyy = d.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
+  return new Intl.DateTimeFormat("vi-VN", {
+    timeZone: VN_TIMEZONE,
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(d);
 }
 
 /**
@@ -82,7 +87,10 @@ export const MISA_COLUMNS: MisaColumnDef[] = [
     key: "actual_sheets",
     header: "Số lượng thực xuất (*)",
     sampleValue: "20",
-    getValue: (o) => o.actual_sheets ?? o.planned_sheets,
+    getValue: (o) => {
+      if (o.status === "PENDING_ACCOUNTANT" || o.status === "REJECTED") return 0;
+      return o.actual_sheets ?? o.planned_sheets;
+    },
   },
   {
     key: "defect_sheets",
@@ -118,7 +126,14 @@ export const MISA_COLUMNS: MisaColumnDef[] = [
 ];
 
 function escapeCsvCell(value: string | number | boolean | null | undefined): string {
-  const str = value === null || value === undefined ? "" : String(value);
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "0";
+  if (typeof value === "boolean") return String(value);
+  let str = String(value);
+  // Chống CSV / Excel Formula Injection
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -134,7 +149,7 @@ function triggerFileDownload(content: string, filename: string, mimeType: string
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function exportOrdersToMisaCsv(
@@ -149,7 +164,7 @@ export function exportOrdersToMisaCsv(
   const csvBody = [headers, ...rows].join("\r\n");
   // UTF-8 BOM (\uFEFF) giúp Excel tiếng Việt mở lên không bị lỗi font
   const utf8BomContent = "\uFEFF" + csvBody;
-  const dateTag = new Date().toISOString().slice(0, 10);
+  const dateTag = getTodayDateVN();
   triggerFileDownload(
     utf8BomContent,
     filename || `MISA_PhieuXuatKho_PET_${dateTag}.csv`,
@@ -194,7 +209,9 @@ export function buildAiDatasetRecords(
     const defect = o.defect_sheets ?? 0;
     const defectRatePct =
       actual && actual > 0 ? Number(((defect / actual) * 100).toFixed(2)) : 0;
-    const completedDate = o.cnc_completed_at ? o.cnc_completed_at.slice(0, 10) : null;
+    const completedDate = o.cnc_completed_at
+      ? toVietnamDateString(o.cnc_completed_at)
+      : null;
     const isOnTime =
       o.status === "COMPLETED" && completedDate ? completedDate <= o.due_date : null;
 
@@ -249,35 +266,38 @@ export function buildAiDatasetRecords(
 export function exportAiDatasetJson(
   orders: ProductionOrder[],
   profileMap: Record<string, Profile>
-) {
+): boolean {
+  if (orders.length === 0) return false;
   const dataset = {
     exported_at: new Date().toISOString(),
     total_orders: orders.length,
     records: buildAiDatasetRecords(orders, profileMap),
   };
-  const dateTag = new Date().toISOString().slice(0, 10);
+  const dateTag = getTodayDateVN();
   triggerFileDownload(
     JSON.stringify(dataset, null, 2),
     `PET_CNC_AI_Dataset_${dateTag}.json`,
     "application/json;charset=utf-8;"
   );
+  return true;
 }
 
 export function exportAiDatasetCsv(
   orders: ProductionOrder[],
   profileMap: Record<string, Profile>
-) {
+): boolean {
   const records = buildAiDatasetRecords(orders, profileMap);
-  if (records.length === 0) return;
+  if (records.length === 0) return false;
   const keys = Object.keys(records[0]) as Array<keyof (typeof records)[0]>;
   const headerLine = keys.map((k) => escapeCsvCell(String(k))).join(",");
   const rows = records.map((r) =>
     keys.map((k) => escapeCsvCell(r[k] as string | number | boolean | null)).join(",")
   );
-  const dateTag = new Date().toISOString().slice(0, 10);
+  const dateTag = getTodayDateVN();
   triggerFileDownload(
     "\uFEFF" + [headerLine, ...rows].join("\r\n"),
     `PET_CNC_AI_Dataset_${dateTag}.csv`,
     "text/csv;charset=utf-8;"
   );
+  return true;
 }

@@ -7,7 +7,7 @@
     -webkit-tap-highlight-color: transparent;
   }
   body {
-    @apply bg-[#F8FAFC] text-slate-900 antialiased selection:bg-slate-900 selection:text-white;
+    @apply bg-[#F9FAFB] text-slate-900 antialiased selection:bg-slate-900 selection:text-white;
   }
 }
 
@@ -54,11 +54,58 @@
   background: rgba(100, 116, 139, 0.6);
 }
 
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
 @media print {
   .no-print {
     display: none !important;
   }
+
+  html,
   body {
     background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Khi đang mở Báo giá PDF A4 (portaled ra document.body với .qs-print-portal), chỉ in đúng tờ báo giá */
+  body.printing-qs-quote > *:not(.qs-print-portal) {
+    display: none !important;
+  }
+
+  .qs-print-portal {
+    position: static !important;
+    inset: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    backdrop-filter: none !important;
+  }
+
+  .qs-print-sheet {
+    max-width: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+
+  table {
+    page-break-inside: auto;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tr,
+  .print-keep-together {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

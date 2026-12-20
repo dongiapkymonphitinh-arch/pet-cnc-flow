@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { requireActiveProfile } from "@/lib/supabase/authGuard";
+import { isValidPushEndpoint } from "@/lib/push/serverPush";
 
 function getServiceClient() {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").trim();
@@ -15,58 +16,46 @@ function getServiceClient() {
 
 export async function POST(request: Request) {
   try {
-    const supabase = await createSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const auth = await requireActiveProfile();
+    if (!auth.ok) return auth.response;
 
-    if (!user) {
-      return NextResponse.json({ error: "Chưa đăng nhập." }, { status: 401 });
-    }
-
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    if (!profile) {
-      return NextResponse.json(
-        { error: "Tài khoản chưa có vai trò." },
-        { status: 403 }
-      );
-    }
-
-    const body = (await request.json()) as {
+    const body = (await request.json().catch(() => ({}))) as {
       endpoint?: string;
       keys?: { p256dh?: string; auth?: string };
       userAgent?: string;
     };
 
-    const endpoint = (body.endpoint ?? "").trim();
-    const p256dh = (body.keys?.p256dh ?? "").trim();
-    const auth = (body.keys?.auth ?? "").trim();
+    const endpoint = String(body.endpoint ?? "").trim();
+    const p256dh = String(body.keys?.p256dh ?? "").trim();
+    const authKey = String(body.keys?.auth ?? "").trim();
 
-    if (!endpoint || !p256dh || !auth) {
+    if (!endpoint || !p256dh || !authKey) {
       return NextResponse.json(
         { error: "Thiếu thông tin đăng ký Push Subscription." },
         { status: 400 }
       );
     }
 
+    if (!isValidPushEndpoint(endpoint)) {
+      return NextResponse.json(
+        { error: "Địa chỉ Push endpoint không hợp lệ." },
+        { status: 400 }
+      );
+    }
+
     const admin = getServiceClient();
-    const dbClient = admin ?? supabase;
+    const dbClient = admin ?? auth.supabase;
 
     const { error: upsertErr } = await dbClient
       .from("push_subscriptions")
       .upsert(
         {
-          user_id: user.id,
-          role: profile.role,
+          user_id: auth.userId,
+          role: auth.profile.role,
           endpoint,
           p256dh,
-          auth,
-          user_agent: (body.userAgent ?? "").slice(0, 200),
+          auth: authKey,
+          user_agent: String(body.userAgent ?? "").slice(0, 200),
           updated_at: new Date().toISOString(),
         },
         { onConflict: "endpoint" }
@@ -76,45 +65,49 @@ export async function POST(request: Request) {
       throw upsertErr;
     }
 
-    return NextResponse.json({ ok: true, role: profile.role });
+    return NextResponse.json({ ok: true, role: auth.profile.role });
   } catch (err) {
-    const msg =
-      err instanceof Error ? err.message : "Không thể lưu đăng ký thông báo.";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    console.error("push subscribe POST error:", err);
+    return NextResponse.json(
+      { error: "Không thể lưu đăng ký thông báo." },
+      { status: 500 }
+    );
   }
 }
 
 export async function DELETE(request: Request) {
   try {
-    const supabase = await createSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ error: "Chưa đăng nhập." }, { status: 401 });
-    }
+    const auth = await requireActiveProfile();
+    if (!auth.ok) return auth.response;
 
     const body = (await request.json().catch(() => ({}))) as {
       endpoint?: string;
     };
-    const endpoint = (body.endpoint ?? "").trim();
+    const endpoint = String(body.endpoint ?? "").trim();
     if (!endpoint) {
       return NextResponse.json({ ok: true });
     }
 
     const admin = getServiceClient();
-    const dbClient = admin ?? supabase;
+    const dbClient = admin ?? auth.supabase;
 
-    await dbClient
+    // Luôn lọc theo user_id để chống xóa nhầm thiết bị của người khác
+    const { error } = await dbClient
       .from("push_subscriptions")
       .delete()
-      .eq("endpoint", endpoint);
+      .eq("endpoint", endpoint)
+      .eq("user_id", auth.userId);
+
+    if (error) {
+      throw error;
+    }
 
     return NextResponse.json({ ok: true });
   } catch (err) {
-    const msg =
-      err instanceof Error ? err.message : "Không thể hủy đăng ký thông báo.";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    console.error("push subscribe DELETE error:", err);
+    return NextResponse.json(
+      { error: "Không thể hủy đăng ký thông báo." },
+      { status: 500 }
+    );
   }
 }

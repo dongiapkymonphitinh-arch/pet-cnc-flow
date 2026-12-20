@@ -29,13 +29,16 @@ import {
   YAxis,
 } from "recharts";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
+import { useToast } from "@/components/providers/ToastProvider";
 import { exportAiDatasetCsv, exportAiDatasetJson } from "@/lib/misaColumns";
 import { calcProjectFinancials } from "@/lib/qs/calculations";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
+import { KpiGridSkeleton } from "@/components/ui/Skeleton";
 import {
   DEFECT_GROUP_MAP,
   STATUS_LABELS,
   formatVnd,
+  toVietnamDateString,
   type OrderStatus,
   type ProductionOrder,
 } from "@/lib/types";
@@ -79,7 +82,9 @@ export function GmDashboardView() {
     qsProjects,
     qsBoqItems,
     qsPayments,
+    loading,
   } = useWorkspace();
+  const { showToast } = useToast();
   const [period, setPeriod] = useState<PeriodFilter>("MONTH");
   const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
 
@@ -132,7 +137,7 @@ export function GmDashboardView() {
     );
     const onTimeCount = completedOrders.filter((o) => {
       if (!o.cnc_completed_at) return false;
-      return o.cnc_completed_at.slice(0, 10) <= o.due_date;
+      return toVietnamDateString(o.cnc_completed_at) <= o.due_date;
     }).length;
 
     const otdRate =
@@ -283,20 +288,25 @@ export function GmDashboardView() {
   return (
     <div className="space-y-6">
       {currentProfile.role === "GM" && (
-        <div className="flex items-center gap-2.5 rounded-2xl bg-slate-900 text-white px-4 py-3 text-xs sm:text-sm font-semibold">
-          <Lock className="h-4 w-4 text-amber-400 shrink-0" />
-          Chế độ Ban Giám Đốc (Chỉ xem — Read-only): Toàn bộ số liệu được tổng hợp tự động theo thời gian thực từ xưởng.
+        <div className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs sm:text-sm font-medium text-slate-700 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+          <span className="inline-flex items-center gap-1 rounded-full bg-slate-900 text-white px-2.5 py-0.5 text-[11px] font-bold shrink-0">
+            <Lock className="h-3 w-3 text-amber-400" />
+            Read-only
+          </span>
+          <span>
+            Chế độ Ban Giám Đốc (Chỉ xem): Toàn bộ số liệu được tổng hợp tự động theo thời gian thực từ xưởng và QS.
+          </span>
         </div>
       )}
 
       {/* Header + Period Filter */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 flex items-center gap-2">
-            <BarChart3 className="h-6 w-6 text-blue-600" />
-            Dashboard Điều Hành & Hiệu Suất Xưởng PET
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 flex items-center gap-2 tracking-tight">
+            <BarChart3 className="h-6 w-6 text-slate-900" />
+            Báo cáo Điều hành & Hiệu suất Xưởng PET
           </h1>
-          <p className="text-sm text-slate-600 mt-0.5">
+          <p className="text-sm text-slate-500 mt-0.5">
             Theo dõi năng suất, tỷ lệ giao đúng hạn (OTD), kiểm soát lỗi/hao hụt và cảnh báo tồn kho.
           </p>
         </div>
@@ -328,16 +338,42 @@ export function GmDashboardView() {
 
           <button
             type="button"
-            onClick={() => exportAiDatasetJson(filteredOrders, profileMap)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+            onClick={() => {
+              const ok = exportAiDatasetJson(filteredOrders, profileMap);
+              showToast(
+                ok
+                  ? {
+                      type: "success",
+                      title: `Đã xuất ${filteredOrders.length} lệnh dạng JSON`,
+                    }
+                  : {
+                      type: "warning",
+                      title: "Chưa có dữ liệu lệnh trong kỳ đã chọn",
+                    }
+              );
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
           >
-            <Database className="h-3.5 w-3.5 text-blue-600" />
+            <Database className="h-3.5 w-3.5 text-slate-600" />
             Xuất AI JSON
           </button>
           <button
             type="button"
-            onClick={() => exportAiDatasetCsv(filteredOrders, profileMap)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+            onClick={() => {
+              const ok = exportAiDatasetCsv(filteredOrders, profileMap);
+              showToast(
+                ok
+                  ? {
+                      type: "success",
+                      title: `Đã xuất ${filteredOrders.length} lệnh dạng CSV`,
+                    }
+                  : {
+                      type: "warning",
+                      title: "Chưa có dữ liệu lệnh trong kỳ đã chọn",
+                    }
+              );
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
           >
             <Database className="h-3.5 w-3.5 text-emerald-600" />
             Xuất AI CSV
@@ -345,13 +381,15 @@ export function GmDashboardView() {
 
           <Link
             href="/ai-assistant"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-blue-600 transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-slate-800 transition-colors"
           >
-            <Sparkles className="h-3.5 w-3.5" />
+            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
             Trợ lý AI & Báo cáo
           </Link>
         </div>
       </div>
+
+      {loading && orders.length === 0 && <KpiGridSkeleton count={4} />}
 
       {/* QS & Tài chính Dự án Strip (Hiển thị khi có hồ sơ QS) */}
       {qsFinancialSummary.projectCount > 0 && (
