@@ -5,7 +5,9 @@ import {
   buildFactoryContextSummary,
 } from "@/lib/ai/factoryAnalytics";
 import { buildCvnAiBrainPrompt } from "@/lib/ai/cvnKnowledgeBase";
-import { callGemini, isGeminiConfigured } from "@/lib/ai/gemini";
+import { isGeminiConfigured } from "@/lib/ai/gemini";
+import { isGrokConfigured } from "@/lib/ai/grok";
+import { normalizeAiMode, runMultiAiText } from "@/lib/ai/multiAi";
 import {
   getTodayDateVN,
   type ProductionOrder,
@@ -84,7 +86,9 @@ export async function POST(request: Request) {
     const body = (await request.json().catch(() => ({}))) as {
       period?: unknown;
       sendToTelegram?: unknown;
+      mode?: unknown;
     };
+    const aiMode = normalizeAiMode(body.mode);
     const rawPeriod = String(body.period ?? "MONTH") as PeriodFilter;
     const period: PeriodFilter = VALID_PERIODS.includes(rawPeriod)
       ? rawPeriod
@@ -134,8 +138,12 @@ export async function POST(request: Request) {
 
     let report: string;
     let usedGemini = false;
+    let usedGrok = false;
+    let engineLabel = "Thống kê tự động";
+    let latencyMs = 0;
+    let fallbackNotice: string | null = null;
 
-    if (isGeminiConfigured()) {
+    if (isGeminiConfigured() || isGrokConfigured()) {
       const cvnReportBrain = buildCvnAiBrainPrompt("REPORT", auth.profile.role);
       const systemInstruction = `Bạn là Giám đốc Vận hành & Chuyên gia Lean Manufacturing tại xưởng gia công tấm tiêu âm PET Acoustic (CVN Acoustics).
 Hãy viết BÁO CÁO ĐIỀU HÀNH BẰNG TIẾNG VIỆT rõ ràng, súc tích, thực tế dựa TUYỆT ĐỐI trên số liệu JSON được cung cấp (không bịa thêm con số hoặc mã đơn không có trong dữ liệu), và ĐỐI CHIẾU với chuẩn KPI chính thức của CVN bên dưới.
@@ -150,23 +158,26 @@ Cấu trúc bắt buộc gồm 5 mục Markdown rõ ràng:
 ### 4. Dự báo Tồn kho & Kế hoạch Nhập vật tư PET
 ### 5. Top 3 Hành động ưu tiên ngay`;
 
-      report = await callGemini({
+      const aiRes = await runMultiAiText({
+        mode: aiMode,
         systemInstruction,
-        contents: [
+        messages: [
           {
             role: "user",
-            parts: [
-              {
-                text: `Dữ liệu thực tế từ hệ thống CVN Flow:\n${JSON.stringify(
-                  summary
-                )}`,
-              },
-            ],
+            content: `Dữ liệu thực tế từ hệ thống CVN Flow:\n${JSON.stringify(
+              summary
+            )}`,
           },
         ],
         temperature: 0.25,
       });
-      usedGemini = true;
+
+      report = aiRes.text;
+      usedGemini = aiRes.engines.includes("GEMINI");
+      usedGrok = aiRes.engines.includes("GROK");
+      engineLabel = aiRes.engineLabel;
+      latencyMs = aiRes.latencyMs;
+      fallbackNotice = aiRes.fallbackNotice;
     } else {
       report = buildDeterministicExecutiveReport(summary);
     }
@@ -179,6 +190,10 @@ Cấu trúc bắt buộc gồm 5 mục Markdown rõ ràng:
     return NextResponse.json({
       ok: true,
       usedGemini,
+      usedGrok,
+      engineLabel,
+      latencyMs,
+      fallbackNotice,
       report,
       summary,
       telegramSent,

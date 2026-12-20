@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { requireActiveProfile } from "@/lib/supabase/authGuard";
 import { buildFactoryContextSummary } from "@/lib/ai/factoryAnalytics";
 import { buildCvnAiBrainPrompt } from "@/lib/ai/cvnKnowledgeBase";
-import { callGemini, isGeminiConfigured, type GeminiContent } from "@/lib/ai/gemini";
+import { isGeminiConfigured } from "@/lib/ai/gemini";
+import { isGrokConfigured } from "@/lib/ai/grok";
+import { normalizeAiMode, runMultiAiText } from "@/lib/ai/multiAi";
 import type { ProductionOrder, Profile, WarehouseInventory } from "@/lib/types";
 
 interface ChatMessageInput {
@@ -20,7 +22,10 @@ export async function POST(request: Request) {
 
     const body = (await request.json().catch(() => null)) as {
       messages?: unknown;
+      mode?: unknown;
     } | null;
+
+    const aiMode = normalizeAiMode(body?.mode);
 
     if (!body || !Array.isArray(body.messages) || body.messages.length === 0) {
       return NextResponse.json(
@@ -88,7 +93,7 @@ export async function POST(request: Request) {
       "Toàn bộ dữ liệu trực tiếp"
     );
 
-    if (!isGeminiConfigured()) {
+    if (!isGeminiConfigured() && !isGrokConfigured()) {
       const topOp = summary.fairKpis[0];
       const crit = summary.inventoryForecast.filter(
         (i) => i.riskLevel === "CRITICAL"
@@ -130,18 +135,22 @@ ${cvnBrain}
 DỮ LIỆU XƯỞNG THỜI GIAN THỰC:
 ${JSON.stringify(summary)}`;
 
-    const contents: GeminiContent[] = sanitizedMessages.map((m) => ({
-      role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: m.content }],
-    }));
-
-    const reply = await callGemini({
+    const aiRes = await runMultiAiText({
+      mode: aiMode,
       systemInstruction,
-      contents,
+      messages: sanitizedMessages,
       temperature: 0.2,
     });
 
-    return NextResponse.json({ ok: true, usedGemini: true, reply });
+    return NextResponse.json({
+      ok: true,
+      usedGemini: aiRes.engines.includes("GEMINI"),
+      usedGrok: aiRes.engines.includes("GROK"),
+      engineLabel: aiRes.engineLabel,
+      latencyMs: aiRes.latencyMs,
+      fallbackNotice: aiRes.fallbackNotice,
+      reply: aiRes.text,
+    });
   } catch (err) {
     console.error("ai chat error:", err);
     const msg = err instanceof Error ? err.message : "Lỗi xử lý chat AI.";

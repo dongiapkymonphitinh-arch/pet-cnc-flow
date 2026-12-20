@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Award,
@@ -8,6 +8,7 @@ import {
   BookOpen,
   Bot,
   Boxes,
+  Brain,
   CheckCircle2,
   Clock,
   Copy,
@@ -17,7 +18,9 @@ import {
   Search,
   Send,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
+  Zap,
 } from "lucide-react";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useToast } from "@/components/providers/ToastProvider";
@@ -33,10 +36,14 @@ import { AiReportVisualCharts } from "./AiReportVisualCharts";
 
 type AiTab = "REPORT" | "CHAT" | "KPI_ROOTCAUSE" | "SLA_FORECAST" | "BRAIN";
 type PeriodFilter = "WEEK" | "MONTH" | "QUARTER" | "ALL";
+type AiModeOption = "FAST" | "DEEP" | "CROSS_CHECK";
 
 interface ChatMsg {
   role: "user" | "assistant";
   content: string;
+  engineLabel?: string;
+  latencyMs?: number;
+  fallbackNotice?: string | null;
 }
 
 const SUGGESTED_QUESTIONS = [
@@ -54,11 +61,32 @@ export function AiControlCenter() {
 
   const [tab, setTab] = useState<AiTab>("REPORT");
   const [brainSearch, setBrainSearch] = useState("");
+  const [aiMode, setAiMode] = useState<AiModeOption>("FAST");
+  const [aiStatus, setAiStatus] = useState<{
+    geminiReady: boolean;
+    grokReady: boolean;
+    geminiModel: string;
+    grokModel: string;
+  } | null>(null);
+
+  useEffect(() => {
+    fetch("/api/ai/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j && j.ok) setAiStatus(j);
+      })
+      .catch(() => {});
+  }, []);
 
   // Tab 1: Executive Report
   const [period, setPeriod] = useState<PeriodFilter>("MONTH");
   const [reportText, setReportText] = useState<string>("");
   const [reportUsedGemini, setReportUsedGemini] = useState<boolean | null>(null);
+  const [reportEngineLabel, setReportEngineLabel] = useState<string>("");
+  const [reportLatencyMs, setReportLatencyMs] = useState<number>(0);
+  const [reportFallbackNotice, setReportFallbackNotice] = useState<string | null>(
+    null
+  );
   const [reportLoading, setReportLoading] = useState(false);
 
   // Tab 2: Chat
@@ -92,12 +120,16 @@ export function AiControlCenter() {
       const res = await fetch("/api/ai/report", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ period, sendToTelegram }),
+        body: JSON.stringify({ period, sendToTelegram, mode: aiMode }),
       });
       const json = (await res.json()) as {
         ok?: boolean;
         report?: string;
         usedGemini?: boolean;
+        usedGrok?: boolean;
+        engineLabel?: string;
+        latencyMs?: number;
+        fallbackNotice?: string | null;
         telegramSent?: boolean;
         error?: string;
       };
@@ -106,7 +138,10 @@ export function AiControlCenter() {
       }
 
       setReportText(json.report || "");
-      setReportUsedGemini(Boolean(json.usedGemini));
+      setReportUsedGemini(Boolean(json.usedGemini || json.usedGrok));
+      setReportEngineLabel(json.engineLabel || "");
+      setReportLatencyMs(json.latencyMs || 0);
+      setReportFallbackNotice(json.fallbackNotice || null);
 
       if (sendToTelegram) {
         showToast({
@@ -118,8 +153,8 @@ export function AiControlCenter() {
       } else {
         showToast({
           type: "success",
-          title: json.usedGemini
-            ? "Gemini AI đã hoàn tất báo cáo điều hành"
+          title: json.engineLabel
+            ? `Hoàn tất báo cáo (${json.engineLabel})`
             : "Đã tạo báo cáo thống kê tự động",
         });
       }
@@ -169,15 +204,19 @@ export function AiControlCenter() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messages: nextMessages.filter(
-            (m, i) => !(i === 0 && m.role === "assistant")
-          ),
+          mode: aiMode,
+          messages: nextMessages
+            .filter((m, i) => !(i === 0 && m.role === "assistant"))
+            .map((m) => ({ role: m.role, content: m.content })),
         }),
       });
 
       const json = (await res.json()) as {
         ok?: boolean;
         reply?: string;
+        engineLabel?: string;
+        latencyMs?: number;
+        fallbackNotice?: string | null;
         error?: string;
       };
       if (!res.ok || !json.ok) {
@@ -186,7 +225,13 @@ export function AiControlCenter() {
 
       setChatMessages([
         ...nextMessages,
-        { role: "assistant", content: json.reply || "" },
+        {
+          role: "assistant",
+          content: json.reply || "",
+          engineLabel: json.engineLabel,
+          latencyMs: json.latencyMs,
+          fallbackNotice: json.fallbackNotice,
+        },
       ]);
     } catch (err) {
       setChatMessages([
@@ -351,6 +396,80 @@ export function AiControlCenter() {
         </button>
       </div>
 
+      {/* Multi-AI 3-Mode Selector Bar (Gemini + Grok + Cross-Check) */}
+      {(tab === "REPORT" || tab === "CHAT") && (
+        <div className="no-print rounded-2xl border border-slate-200/90 bg-white px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              Chế độ AI:
+            </span>
+            <div className="inline-flex rounded-xl bg-slate-100 p-1 gap-1">
+              {(
+                [
+                  ["FAST", "Nhanh (Gemini)", Zap],
+                  ["DEEP", "Chuyên sâu (Grok)", Brain],
+                  ["CROSS_CHECK", "Kiểm toán chéo (2 AI)", ShieldCheck],
+                ] as const
+              ).map(([modeVal, label, Icon]) => (
+                <button
+                  key={modeVal}
+                  type="button"
+                  onClick={() => setAiMode(modeVal)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
+                    aiMode === modeVal
+                      ? "bg-slate-900 text-white shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Icon
+                    className={`h-3.5 w-3.5 ${
+                      aiMode === modeVal ? "text-amber-400" : "text-slate-400"
+                    }`}
+                  />
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 border ${
+                aiStatus?.geminiReady
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : "bg-slate-50 text-slate-500 border-slate-200"
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  aiStatus?.geminiReady ? "bg-emerald-500" : "bg-slate-300"
+                }`}
+              />
+              Gemini
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 border ${
+                aiStatus?.grokReady
+                  ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                  : "bg-slate-50 text-slate-500 border-slate-200"
+              }`}
+              title={
+                aiStatus?.grokReady
+                  ? `Model: ${aiStatus.grokModel}`
+                  : "Gắn biến XAI_API_KEY trên Vercel để bật Grok"
+              }
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  aiStatus?.grokReady ? "bg-indigo-600" : "bg-slate-300"
+                }`}
+              />
+              Grok {aiStatus?.grokReady ? `(${aiStatus.grokModel})` : "(Chờ key)"}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* TAB 1: EXECUTIVE REPORT */}
       {tab === "REPORT" && (
         <div className="space-y-4">
@@ -437,6 +556,21 @@ export function AiControlCenter() {
 
           {reportText ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7 shadow-sm space-y-4 print:border-0 print:shadow-none print:p-0">
+              <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 text-xs">
+                {reportEngineLabel && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 font-bold text-slate-700">
+                    {reportEngineLabel}
+                    {reportLatencyMs > 0
+                      ? ` • ${(reportLatencyMs / 1000).toFixed(1)}s`
+                      : ""}
+                  </span>
+                )}
+                {reportFallbackNotice && (
+                  <span className="text-amber-700 font-semibold">
+                    ℹ {reportFallbackNotice}
+                  </span>
+                )}
+              </div>
               {reportUsedGemini === false && (
                 <div className="no-print rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900">
                   Đang chạy ở chế độ <strong>Thống kê tự động nội bộ</strong>. Liên hệ quản trị viên để kích hoạt phân tích AI nâng cao.
@@ -480,7 +614,24 @@ export function AiControlCenter() {
                     {msg.role === "user" ? (
                       msg.content
                     ) : (
-                      <SimpleMarkdown content={msg.content} />
+                      <div className="space-y-2">
+                        {msg.engineLabel && (
+                          <div className="flex flex-wrap items-center gap-2 text-[10px] font-bold text-slate-500">
+                            <span className="rounded-full bg-white border border-slate-200 px-2 py-0.5 text-slate-700">
+                              {msg.engineLabel}
+                              {msg.latencyMs
+                                ? ` • ${(msg.latencyMs / 1000).toFixed(1)}s`
+                                : ""}
+                            </span>
+                            {msg.fallbackNotice && (
+                              <span className="text-amber-700">
+                                ({msg.fallbackNotice})
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <SimpleMarkdown content={msg.content} />
+                      </div>
                     )}
                   </div>
                 </div>
