@@ -7,10 +7,12 @@ import {
   Eye,
   FilePlus2,
   Search,
+  Trash2,
 } from "lucide-react";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { OrderFormModal } from "@/components/orders/OrderFormModal";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
+import { DeleteOrderModal } from "@/components/orders/DeleteOrderModal";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import {
   OrderStatusBadge,
@@ -32,7 +34,9 @@ export default function OrdersPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState<ProductionOrder | null>(null);
   const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
+  const [deletingOrder, setDeletingOrder] = useState<ProductionOrder | null>(null);
 
+  const isManager = currentProfile.role === "MANAGER";
   const canCreateOrders =
     currentProfile.role === "MANAGER" || currentProfile.role === "QS";
 
@@ -136,10 +140,10 @@ export default function OrdersPage() {
             ) : (
               filtered.map((o) => {
                 const canEdit =
-                  (o.status === "PENDING_ACCOUNTANT" || o.status === "REJECTED") &&
-                  (currentProfile.role === "MANAGER" ||
-                    (currentProfile.role === "QS" &&
-                      o.created_by === currentProfile.id));
+                  (isManager && o.status !== "COMPLETED") ||
+                  (currentProfile.role === "QS" &&
+                    (o.status === "PENDING_ACCOUNTANT" || o.status === "REJECTED") &&
+                    o.created_by === currentProfile.id);
                 const safeCad = safeExternalUrl(o.cad_link);
                 const cncName = o.cnc_operator_id
                   ? profileMap[o.cnc_operator_id]?.full_name || "—"
@@ -206,6 +210,7 @@ export default function OrdersPage() {
                           <button
                             type="button"
                             aria-label={`Sửa lệnh ${o.order_code}`}
+                            title="Điều chỉnh lệnh"
                             onClick={() => {
                               setEditingOrder(o);
                               setFormOpen(true);
@@ -213,6 +218,17 @@ export default function OrdersPage() {
                             className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700 hover:bg-blue-100"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {isManager && (
+                          <button
+                            type="button"
+                            aria-label={`Xóa lệnh ${o.order_code}`}
+                            title="Xóa lệnh"
+                            onClick={() => setDeletingOrder(o)}
+                            className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         )}
                         <button
@@ -248,6 +264,13 @@ export default function OrdersPage() {
         order={auditOrder}
         onClose={() => setAuditOrder(null)}
       />
+
+      {isManager && (
+        <DeleteOrderModal
+          order={deletingOrder}
+          onClose={() => setDeletingOrder(null)}
+        />
+      )}
     </div>
   );
 }

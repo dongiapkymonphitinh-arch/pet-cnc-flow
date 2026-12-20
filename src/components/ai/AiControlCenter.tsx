@@ -26,6 +26,7 @@ import {
   detectSlaBreaches,
 } from "@/lib/ai/factoryAnalytics";
 import { SimpleMarkdown } from "./SimpleMarkdown";
+import { AiReportVisualCharts } from "./AiReportVisualCharts";
 
 type AiTab = "REPORT" | "CHAT" | "KPI_ROOTCAUSE" | "SLA_FORECAST";
 type PeriodFilter = "WEEK" | "MONTH" | "QUARTER" | "ALL";
@@ -410,6 +411,13 @@ export function AiControlCenter() {
             </div>
           </div>
 
+          {/* Biểu đồ trực quan hóa dữ liệu thời gian thực theo kỳ phân tích */}
+          <AiReportVisualCharts
+            orders={orders}
+            inventory={inventory}
+            period={period}
+          />
+
           {reportText ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7 shadow-sm space-y-4 print:border-0 print:shadow-none print:p-0">
               {reportUsedGemini === false && (
@@ -420,10 +428,10 @@ export function AiControlCenter() {
               <SimpleMarkdown content={reportText} />
             </div>
           ) : (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-3">
-              <Bot className="h-12 w-12 text-slate-400 mx-auto" />
+            <div className="no-print rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-3">
+              <Bot className="h-10 w-10 text-slate-400 mx-auto" />
               <div className="text-base font-extrabold text-slate-800">
-                Bấm &ldquo;Tạo Báo cáo AI&rdquo; để tổng hợp tức thì
+                Bấm &ldquo;Tạo Báo cáo AI&rdquo; để AI viết nhận xét chuyên sâu kèm biểu đồ trên
               </div>
               <p className="text-sm text-slate-500 max-w-lg mx-auto">
                 AI sẽ tự động đọc toàn bộ lệnh sản xuất, điểm nghẽn từng khâu, tỷ lệ lỗi cá nhân/hệ thống và tồn kho PET để viết báo cáo chuẩn gửi Ban Giám Đốc.

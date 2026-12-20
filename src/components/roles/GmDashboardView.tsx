@@ -90,20 +90,22 @@ export function GmDashboardView() {
 
   const qsFinancialSummary = useMemo(() => {
     let totalContract = 0;
-    let totalPaid = 0;
-    let totalRemaining = 0;
+    let totalLaborBudget = 0;
+    let totalMaterialAndCnc = 0;
     let totalRevBeforeVat = 0;
     let totalActualProfit = 0;
+    let activeCount = 0;
 
     for (const p of qsProjects) {
       if (p.status === "CANCELLED") continue;
+      activeCount += 1;
       const items = qsBoqItems.filter((i) => i.project_id === p.id);
       const linked = orders.filter((o) => o.qs_project_id === p.id);
       const pays = qsPayments.filter((x) => x.project_id === p.id);
       const fin = calcProjectFinancials(p, items, linked, pays);
       totalContract += fin.revenueAfterVat || p.total_revenue_after_vat;
-      totalPaid += fin.totalPaid;
-      totalRemaining += fin.remainingDebt;
+      totalLaborBudget += fin.totalLaborCostEstimate;
+      totalMaterialAndCnc += fin.totalMaterialAndCncCost;
       totalRevBeforeVat += fin.revenueBeforeVat;
       totalActualProfit += fin.actualProfit;
     }
@@ -114,10 +116,10 @@ export function GmDashboardView() {
         : 0;
 
     return {
-      projectCount: qsProjects.length,
+      projectCount: activeCount,
       totalContract,
-      totalPaid,
-      totalRemaining,
+      totalLaborBudget,
+      totalMaterialAndCnc,
       totalActualProfit,
       avgMargin,
     };
@@ -407,18 +409,18 @@ export function GmDashboardView() {
           </Link>
           <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="text-[11px] font-semibold text-slate-500">
-              Doanh thu đã thu
+              Tổng quỹ công thợ khoán
             </div>
-            <div className="text-lg sm:text-xl font-extrabold text-emerald-700 mt-1.5 tabular-nums">
-              {formatVnd(qsFinancialSummary.totalPaid)}
+            <div className="text-lg sm:text-xl font-extrabold text-amber-700 mt-1.5 tabular-nums">
+              {formatVnd(qsFinancialSummary.totalLaborBudget)}
             </div>
           </div>
           <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <div className="text-[11px] font-semibold text-slate-500">
-              Công nợ phải thu
+              Vật tư PET & Gia công CNC
             </div>
-            <div className="text-lg sm:text-xl font-extrabold text-rose-600 mt-1.5 tabular-nums">
-              {formatVnd(qsFinancialSummary.totalRemaining)}
+            <div className="text-lg sm:text-xl font-extrabold text-slate-900 mt-1.5 tabular-nums">
+              {formatVnd(qsFinancialSummary.totalMaterialAndCnc)}
             </div>
           </div>
           <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">

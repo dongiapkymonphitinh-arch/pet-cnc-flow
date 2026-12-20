@@ -54,6 +54,8 @@ export interface MaterialVarianceRow {
 
 export interface ProjectFinancialSummary {
   totalCostEstimate: number;
+  totalLaborCostEstimate: number;
+  totalMaterialAndCncCost: number;
   subtotalBeforeDiscount: number;
   discountAmount: number;
   revenueBeforeVat: number;
@@ -99,6 +101,8 @@ export function calcProjectFinancials(
   payments: QsPayment[]
 ): ProjectFinancialSummary {
   let totalCostEstimate = 0;
+  let totalLaborCostEstimate = 0;
+  let totalMaterialAndCncCost = 0;
   let subtotalBeforeDiscount = 0;
   let estimatedTotalSheets = 0;
 
@@ -112,6 +116,11 @@ export function calcProjectFinancials(
     const { lineCost, linePrice } = calcBoqLineTotals(item);
     totalCostEstimate += lineCost;
     subtotalBeforeDiscount += linePrice;
+    if (item.category === "INSTALLATION") {
+      totalLaborCostEstimate += lineCost;
+    } else {
+      totalMaterialAndCncCost += lineCost;
+    }
 
     if (item.category === "PET_PANEL") {
       const unitLower = ((item as Partial<QsBoqItem>).unit ?? "tấm")
@@ -260,6 +269,8 @@ export function calcProjectFinancials(
 
   return {
     totalCostEstimate,
+    totalLaborCostEstimate,
+    totalMaterialAndCncCost,
     subtotalBeforeDiscount,
     discountAmount,
     revenueBeforeVat,

@@ -5,10 +5,10 @@ import {
   ArrowRight,
   Calculator,
   CheckCircle2,
-  CreditCard,
   Download,
   Factory,
   FileUp,
+  HardHat,
   Plus,
   Printer,
   Save,
@@ -38,6 +38,7 @@ import {
 import { OrderPipelineStepper } from "@/components/orders/OrderPipelineStepper";
 import { OrderStatusBadge } from "@/components/orders/OrderStatusBadge";
 import { QsPrintableQuoteModal } from "./QsPrintableQuoteModal";
+import { QsLaborCalculatorTab } from "./QsLaborCalculatorTab";
 import {
   QS_CATEGORY_LABELS,
   QS_PAYMENT_LABELS,
@@ -81,7 +82,7 @@ interface BoqDraftRow {
   note: string;
 }
 
-type DetailTab = "BOQ" | "DISPATCH" | "VARIANCE" | "PAYMENTS";
+type DetailTab = "BOQ" | "LABOR" | "DISPATCH" | "VARIANCE";
 
 function generateQuoteCode(): string {
   const now = new Date();
@@ -1049,9 +1050,9 @@ export function QsProjectDetailModal({
           {(
             [
               ["BOQ", "1. Bóc tách BOQ & Báo giá", Calculator],
-              ["DISPATCH", `2. Phát Lệnh SX (${linkedOrders.length})`, Factory],
-              ["VARIANCE", "3. Đối chiếu Lãi/Lỗ thực tế", TrendingUp],
-              ["PAYMENTS", `4. Công nợ & Quyết toán (${financials.paidPct}%)`, CreditCard],
+              ["LABOR", "2. Tính Công Thợ Khoán", HardHat],
+              ["DISPATCH", `3. Phát Lệnh SX (${linkedOrders.length})`, Factory],
+              ["VARIANCE", "4. Đối chiếu Lãi/Lỗ thực tế", TrendingUp],
             ] as const
           ).map(([key, label, Icon]) => (
             <button
@@ -1882,7 +1883,29 @@ export function QsProjectDetailModal({
             </div>
           )}
 
-          {/* TAB 3: VARIANCE & ACTUAL PROFIT */}
+          {/* TAB 2: SUBCONTRACTOR LABOR COSTING (TÍNH GIÁ CÔNG THỢ KHOÁN) */}
+          {tab === "LABOR" && (
+            <QsLaborCalculatorTab
+              quoteCode={quoteCode.toUpperCase()}
+              projectName={projectName}
+              siteAddress={siteAddress}
+              boqRows={rows}
+              financials={financials}
+              canEdit={canEditQs}
+              onSyncToBoq={(newInstallRows) => {
+                setRows((prev) => [
+                  ...prev.filter((r) => r.category !== "INSTALLATION"),
+                  ...newInstallRows.map((item, idx) => ({
+                    ...item,
+                    uid: `labor-boq-${Date.now()}-${idx}`,
+                  })),
+                ]);
+                setTab("BOQ");
+              }}
+            />
+          )}
+
+          {/* TAB 3: VARIANCE & ACTUAL PROFIT + SETTLE */}
           {tab === "VARIANCE" && (
             <div className="space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1984,158 +2007,17 @@ export function QsProjectDetailModal({
                   </tbody>
                 </table>
               </div>
-            </div>
-          )}
-
-          {/* TAB 4: PAYMENTS & SETTLEMENT */}
-          {tab === "PAYMENTS" && (
-            <div className="space-y-5">
-              {/* AR Progress Card */}
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-semibold text-slate-500">
-                      Tiến độ thu tiền hợp đồng ({financials.paidPct}%)
-                    </div>
-                    <div className="text-lg font-extrabold text-slate-900 tabular-nums">
-                      Đã thu {formatVnd(financials.totalPaid)} /{" "}
-                      {formatVnd(financials.revenueAfterVat)}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-xs font-semibold text-slate-500">
-                      Công nợ còn lại
-                    </div>
-                    <div className="text-lg font-extrabold text-rose-600 tabular-nums">
-                      {formatVnd(financials.remainingDebt)}
-                    </div>
-                  </div>
-                </div>
-                <div className="h-2.5 w-full rounded-full bg-slate-200 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-emerald-500 transition-all"
-                    style={{ width: `${financials.paidPct}%` }}
-                  />
-                </div>
-              </div>
-
-              {/* Payment Milestones List */}
-              <div className="divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white overflow-hidden">
-                {projectPayments.map((pay) => {
-                  const isPaid = pay.status === "PAID";
-                  return (
-                    <div
-                      key={pay.id}
-                      className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div>
-                        <div className="font-bold text-sm text-slate-900">
-                          {pay.milestone_name}
-                        </div>
-                        <div className="text-xs text-slate-500 mt-0.5">
-                          Dự kiến: <strong>{formatVnd(pay.planned_amount)}</strong>
-                          {pay.due_date ? ` • Hạn: ${formatDateVN(pay.due_date)}` : ""}
-                          {pay.paid_at ? ` • Thu ngày: ${formatDateVN(pay.paid_at)}` : ""}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-bold border ${
-                            isPaid
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                              : "bg-amber-50 text-amber-800 border-amber-200"
-                          }`}
-                        >
-                          {QS_PAYMENT_LABELS[pay.status]}
-                        </span>
-                        {canEditFinance && (
-                          <button
-                            type="button"
-                            disabled={paymentBusy}
-                            onClick={() => void handleMarkPaymentPaid(pay, !isPaid)}
-                            className={`rounded-xl px-3 py-1.5 text-xs font-bold disabled:opacity-50 ${
-                              isPaid
-                                ? "border border-slate-200 text-slate-600 hover:bg-slate-100"
-                                : "bg-emerald-600 text-white hover:bg-emerald-700"
-                            }`}
-                          >
-                            {isPaid ? "Hoàn tác" : "Xác nhận đã thu"}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-                {projectPayments.length === 0 && (
-                  <div className="p-6 text-center text-sm text-slate-500">
-                    Lưu dự án ở Tab 1 để tự tạo 3 đợt thanh toán chuẩn, hoặc thêm đợt bên dưới.
-                  </div>
-                )}
-              </div>
-
-              {/* Add Payment Milestone */}
-              {canEditFinance && (
-                <form
-                  onSubmit={handleAddPayment}
-                  className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 items-end rounded-2xl border border-slate-200 bg-slate-50/70 p-4"
-                >
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                      Tên đợt thanh toán mới
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={newMilestone}
-                      onChange={(e) => setNewMilestone(e.target.value)}
-                      placeholder="VD: Đợt phát sinh thêm vách"
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                      Số tiền (VNĐ)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      step={100000}
-                      required
-                      value={newPlannedAmt}
-                      onChange={(e) => setNewPlannedAmt(Number(e.target.value))}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                      Hạn thu dự kiến
-                    </label>
-                    <input
-                      type="date"
-                      value={newDueDate}
-                      onChange={(e) => setNewDueDate(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={paymentBusy}
-                    className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-800 disabled:opacity-50"
-                  >
-                    {paymentBusy ? "Đang thêm..." : "Thêm đợt"}
-                  </button>
-                </form>
-              )}
 
               {canEditQs && activeProjectId && status !== "SETTLED" && (
-                <div className="space-y-2.5">
+                <div className="pt-2">
                   {confirmSettle ? (
                     <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="text-xs text-emerald-950">
-                        <strong>Xác nhận chốt quyết toán công trình {quoteCode.toUpperCase()}?</strong>{" "}
-                        {financials.remainingDebt > 0
-                          ? `Lưu ý: Vẫn còn công nợ ${formatVnd(financials.remainingDebt)}.`
-                          : "Đã thu đủ 100% giá trị hợp đồng."}
+                        <strong>
+                          Xác nhận chốt hoàn tất / quyết toán dự án{" "}
+                          {quoteCode.toUpperCase()}?
+                        </strong>{" "}
+                        Sau khi chốt, hồ sơ dự án sẽ khóa lại làm dữ liệu chuẩn đối chiếu.
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <button
@@ -2163,7 +2045,7 @@ export function QsProjectDetailModal({
                         className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700"
                       >
                         <CheckCircle2 className="h-4 w-4" />
-                        Chốt Quyết Toán Công Trình
+                        Chốt Hoàn Tất Dự Án
                       </button>
                     </div>
                   )}

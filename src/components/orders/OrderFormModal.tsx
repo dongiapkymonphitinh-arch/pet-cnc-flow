@@ -61,7 +61,8 @@ export function OrderFormModal({
   onClose,
 }: OrderFormModalProps) {
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
-  const { currentProfile, inventory, orders, upsertOrderLocal } = useWorkspace();
+  const { currentProfile, inventory, orders, upsertOrderLocal, refreshAll } =
+    useWorkspace();
   const { showToast } = useToast();
 
   const isEdit = Boolean(editingOrder);
@@ -556,61 +557,114 @@ export function OrderFormModal({
       const nowIso = new Date().toISOString();
 
       if (isEdit && editingOrder) {
-        const logEntry: AuditLogEntry = {
-          actor_id: currentProfile.id,
-          actor_name: currentProfile.full_name,
-          actor_role: currentProfile.role,
-          action:
-            editingOrder.status === "REJECTED"
-              ? "Chỉnh sửa sau từ chối & gửi Kế toán duyệt lại"
-              : "Cập nhật thông tin lệnh sản xuất",
-          note: notes.trim() || undefined,
-          at: nowIso,
-        };
+        const isAlreadyApproved =
+          editingOrder.status === "PENDING_WAREHOUSE" ||
+          editingOrder.status === "PENDING_CNC";
 
-        const nextLogs = [...(editingOrder.audit_logs || []), logEntry];
+        let updatedOrder: ProductionOrder | null = null;
 
-        const { data, error: updateErr } = await supabase
-          .from("production_orders")
-          .update({
-            order_code: normalizedCode,
-            project_name: projectName.trim(),
-            contract_code: contractCode.trim(),
-            payment_status: paymentStatus,
-            pet_code: normalizedPet,
-            thickness_mm: numericThick,
-            planned_sheets: numericSheets,
-            due_date: dueDate,
-            cad_link: cadLink.trim() || null,
-            notes: notes.trim() || null,
-            status: "PENDING_ACCOUNTANT",
-            reject_reason: null,
-            audit_logs: nextLogs,
-          })
-          .eq("id", editingOrder.id)
-          .select("*")
-          .single();
+        if (currentProfile.role === "MANAGER") {
+          const { data: rpcOrder, error: rpcErr } = await supabase.rpc(
+            "manager_update_order",
+            {
+              p_order_id: editingOrder.id,
+              p_order_code: normalizedCode,
+              p_project_name: projectName.trim(),
+              p_contract_code: contractCode.trim(),
+              p_payment_status: paymentStatus,
+              p_pet_code: normalizedPet,
+              p_thickness_mm: numericThick,
+              p_planned_sheets: numericSheets,
+              p_due_date: dueDate,
+              p_cad_link: cadLink.trim() || null,
+              p_notes: notes.trim() || null,
+            }
+          );
 
-        if (updateErr) throw updateErr;
-        if (data) {
-          upsertOrderLocal(data as ProductionOrder);
+          const rpcMissing =
+            rpcErr &&
+            (rpcErr.code === "PGRST202" ||
+              rpcErr.code === "42883" ||
+              rpcErr.message.toLowerCase().includes("manager_update_order"));
+
+          if (!rpcErr && rpcOrder) {
+            updatedOrder = rpcOrder as ProductionOrder;
+          } else if (rpcErr && !rpcMissing) {
+            throw rpcErr;
+          } else if (rpcMissing && isAlreadyApproved) {
+            throw new Error(
+              "Để điều chỉnh đơn đã qua Kế toán duyệt (tự cân đối kho), vui lòng chạy file supabase/manager_order_controls.sql trong Supabase SQL Editor 1 lần."
+            );
+          }
         }
 
-        void notifyTelegram({
-          event: "ORDER_RESUBMITTED",
-          orderCode: normalizedCode,
-          projectName: projectName.trim(),
-          petCode: normalizedPet,
-          thicknessMm: numericThick,
-          plannedSheets: numericSheets,
-          actorName: currentProfile.full_name,
-          note: notes.trim() || null,
-        });
+        // Fallback cho QS sửa đơn PENDING_ACCOUNTANT/REJECTED hoặc khi chưa chạy SQL mới
+        if (!updatedOrder) {
+          const logEntry: AuditLogEntry = {
+            actor_id: currentProfile.id,
+            actor_name: currentProfile.full_name,
+            actor_role: currentProfile.role,
+            action:
+              editingOrder.status === "REJECTED"
+                ? "Chỉnh sửa sau từ chối & gửi Kế toán duyệt lại"
+                : "Cập nhật thông tin lệnh sản xuất",
+            note: notes.trim() || undefined,
+            at: nowIso,
+          };
+
+          const nextLogs = [...(editingOrder.audit_logs || []), logEntry];
+
+          const { data, error: updateErr } = await supabase
+            .from("production_orders")
+            .update({
+              order_code: normalizedCode,
+              project_name: projectName.trim(),
+              contract_code: contractCode.trim(),
+              payment_status: paymentStatus,
+              pet_code: normalizedPet,
+              thickness_mm: numericThick,
+              planned_sheets: numericSheets,
+              due_date: dueDate,
+              cad_link: cadLink.trim() || null,
+              notes: notes.trim() || null,
+              status: "PENDING_ACCOUNTANT",
+              reject_reason: null,
+              audit_logs: nextLogs,
+            })
+            .eq("id", editingOrder.id)
+            .select("*")
+            .single();
+
+          if (updateErr) throw updateErr;
+          if (data) updatedOrder = data as ProductionOrder;
+        }
+
+        if (updatedOrder) {
+          upsertOrderLocal(updatedOrder);
+        }
+        if (isAlreadyApproved) {
+          await refreshAll();
+        }
+
+        if (!isAlreadyApproved) {
+          void notifyTelegram({
+            event: "ORDER_RESUBMITTED",
+            orderCode: normalizedCode,
+            projectName: projectName.trim(),
+            petCode: normalizedPet,
+            thicknessMm: numericThick,
+            plannedSheets: numericSheets,
+            actorName: currentProfile.full_name,
+            note: notes.trim() || null,
+          });
+        }
 
         showToast({
           type: "success",
           title: `Đã cập nhật lệnh ${normalizedCode}`,
-          description: "Lệnh đã được chuyển lại cho Kế toán duyệt.",
+          description: isAlreadyApproved
+            ? "Đã lưu điều chỉnh và tự động cân đối chênh lệch tồn kho (nếu có)."
+            : "Lệnh đã được cập nhật và chuyển Kế toán duyệt.",
         });
       } else {
         const logEntry: AuditLogEntry = {
@@ -723,6 +777,22 @@ export function OrderFormModal({
           onSubmit={handleSubmit}
           className="p-5 space-y-4 max-h-[82vh] overflow-y-auto"
         >
+          {isEdit &&
+            editingOrder &&
+            (editingOrder.status === "PENDING_WAREHOUSE" ||
+              editingOrder.status === "PENDING_CNC") && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-950">
+                <strong>Lưu ý điều chỉnh lệnh đã duyệt:</strong> Lệnh đang ở bước{" "}
+                <strong>
+                  {editingOrder.status === "PENDING_WAREHOUSE"
+                    ? "Chờ Thủ kho xuất"
+                    : "Chờ / Đang cắt CNC"}
+                </strong>
+                . Nếu bạn thay đổi mã PET, độ dày hoặc số lượng tấm, hệ thống sẽ{" "}
+                <strong>tự động hoàn/trừ tồn kho tương ứng</strong> và giữ nguyên tiến độ hiện tại.
+              </div>
+            )}
+
           {!isEdit && (
             <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 overflow-hidden">
               <button

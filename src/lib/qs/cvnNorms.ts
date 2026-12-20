@@ -129,12 +129,263 @@ export const CVN_CORE_NORMS: CvnNormPreset[] = [
 
 export const CVN_PRICING_CONSTANTS = {
   baseSubcontractorRate: 70_000,
+  internalDayRate: 700_000,
+  internalBaseProductivityM2PerDay: 10,
   baseCncCostPerSheet: 150_000,
   overheadRate: 0.1,
   floorMarginPct: 20,
   targetMarginPct: 35,
   ceilingMarginPct: 45,
+  subFloorRatio: 0.9,
+  subStandardRatio: 1.0,
+  subCeilingRatio: 1.15,
 };
+
+export interface HeightBandOption {
+  code: string;
+  label: string;
+  factor: number;
+  maxHeightM: number;
+  warning: string | null;
+}
+
+export const CVN_HEIGHT_BANDS: HeightBandOption[] = [
+  { code: "H01", label: "Cao ≤ 3m (Chuẩn H=1.0)", factor: 1.0, maxHeightM: 3, warning: null },
+  { code: "H02", label: "Cao 3–4m (H=1.15)", factor: 1.15, maxHeightM: 4, warning: null },
+  {
+    code: "H03",
+    label: "Cao 4–5m (H=1.30)",
+    factor: 1.3,
+    maxHeightM: 5,
+    warning: "Cần dự trù thêm giàn giáo / thiết bị nâng nếu chưa gồm.",
+  },
+  {
+    code: "H04",
+    label: "Cao 5–6m (H=1.50)",
+    factor: 1.5,
+    maxHeightM: 6,
+    warning: "Cần dự trù giàn giáo cao hoặc xe nâng cắt kéo.",
+  },
+  {
+    code: "H05",
+    label: "Cao > 6m (H=1.65)",
+    factor: 1.65,
+    maxHeightM: 99,
+    warning: "Cao độ > 6m bắt buộc khảo sát hiện trường và duyệt phương án an toàn riêng.",
+  },
+];
+
+export const CVN_CONDITION_OPTIONS = [
+  { code: "NORMAL", label: "Điều kiện thường (×1.0)", factor: 1.0 },
+  { code: "OBSTACLE", label: "Vướng nội thất / cắt góc nhiều (×1.15)", factor: 1.15 },
+  { code: "NIGHT", label: "Thi công ban đêm / ngoài giờ (×1.20)", factor: 1.2 },
+  { code: "PROVINCE", label: "Thi công đi tỉnh (×1.25)", factor: 1.25 },
+  { code: "NIGHT_PROVINCE", label: "Đêm + Đi tỉnh / Gấp tiến độ (×1.35)", factor: 1.35 },
+] as const;
+
+export interface LaborLineInput {
+  uid: string;
+  normCode: string;
+  customName: string;
+  areaM2: number;
+  heightCode: string;
+  conditionFactor: number;
+  extraAllowanceVnd: number; // Phụ cấp đi lại / giàn giáo / tăng ca trọn gói
+  proposedUnitRate: number | null; // Nếu đội thợ chào giá riêng (VNĐ/m²)
+  note: string;
+}
+
+export interface LaborLineCalc {
+  norm: CvnNormPreset;
+  heightBand: HeightBandOption;
+  standardUnitRate: number;
+  floorUnitRate: number;
+  ceilingUnitRate: number;
+  effectiveUnitRate: number;
+  standardTotal: number;
+  floorTotal: number;
+  ceilingTotal: number;
+  proposedTotal: number;
+  estimatedManDays: number;
+  internalLaborCost: number;
+}
+
+export function calculateLaborLine(
+  line: LaborLineInput,
+  baseRate = CVN_PRICING_CONSTANTS.baseSubcontractorRate,
+  internalDayRate = CVN_PRICING_CONSTANTS.internalDayRate,
+  baseProductivity = CVN_PRICING_CONSTANTS.internalBaseProductivityM2PerDay
+): LaborLineCalc {
+  const norm =
+    CVN_CORE_NORMS.find((n) => n.code === line.normCode) ?? CVN_CORE_NORMS[0];
+  const heightBand =
+    CVN_HEIGHT_BANDS.find((h) => h.code === line.heightCode) ??
+    CVN_HEIGHT_BANDS[0];
+  const safeBase = Number.isFinite(baseRate) && baseRate > 0 ? baseRate : 70_000;
+  const safeArea = Number.isFinite(line.areaM2) ? Math.max(0, line.areaM2) : 0;
+  const safeCond =
+    Number.isFinite(line.conditionFactor) && line.conditionFactor >= 0.5
+      ? line.conditionFactor
+      : 1.0;
+  const safeExtra = Number.isFinite(line.extraAllowanceVnd)
+    ? Math.max(0, Math.round(line.extraAllowanceVnd))
+    : 0;
+
+  const standardUnitRate = Math.round(
+    safeBase * norm.kFactor * heightBand.factor * safeCond
+  );
+  const floorUnitRate = Math.round(
+    standardUnitRate * CVN_PRICING_CONSTANTS.subFloorRatio
+  );
+  const ceilingUnitRate = Math.round(
+    standardUnitRate * CVN_PRICING_CONSTANTS.subCeilingRatio
+  );
+
+  const effectiveUnitRate =
+    line.proposedUnitRate !== null &&
+    Number.isFinite(line.proposedUnitRate) &&
+    line.proposedUnitRate > 0
+      ? Math.round(line.proposedUnitRate)
+      : standardUnitRate;
+
+  const standardTotal = Math.round(standardUnitRate * safeArea) + safeExtra;
+  const floorTotal = Math.round(floorUnitRate * safeArea) + safeExtra;
+  const ceilingTotal = Math.round(ceilingUnitRate * safeArea) + safeExtra;
+  const proposedTotal = Math.round(effectiveUnitRate * safeArea) + safeExtra;
+
+  const safeProd = Math.max(1, baseProductivity || 10);
+  const estimatedManDays =
+    safeArea > 0
+      ? Number(
+          ((safeArea * norm.kFactor * heightBand.factor * safeCond) / safeProd).toFixed(1)
+        )
+      : 0;
+  const internalLaborCost =
+    Math.round(estimatedManDays * Math.max(0, internalDayRate)) + safeExtra;
+
+  return {
+    norm,
+    heightBand,
+    standardUnitRate,
+    floorUnitRate,
+    ceilingUnitRate,
+    effectiveUnitRate,
+    standardTotal,
+    floorTotal,
+    ceilingTotal,
+    proposedTotal,
+    estimatedManDays,
+    internalLaborCost,
+  };
+}
+
+export interface SubcontractorMarginGuard {
+  subFloor: number;
+  subStandard: number;
+  subCeilingByRatio: number;
+  maxSubByFloorMargin: number;
+  effectiveCeiling: number;
+  proposedTotal: number;
+  status: "SAFE" | "LOW_WARNING" | "OVER_CEILING" | "MARGIN_EROSION";
+  projectedMarginPct: number;
+  overAmountVnd: number;
+  message: string;
+}
+
+export function evaluateSubcontractorMarginGuard(params: {
+  revenueBeforeVat: number;
+  nonLaborDirectCost: number;
+  standardTotal: number;
+  floorTotal: number;
+  ceilingTotal: number;
+  proposedTotal: number;
+}): SubcontractorMarginGuard {
+  const rev = Math.max(0, params.revenueBeforeVat);
+  const nonLabor = Math.max(0, params.nonLaborDirectCost);
+  const proposed = Math.max(0, Math.round(params.proposedTotal));
+  const floorMargin = CVN_PRICING_CONSTANTS.floorMarginPct / 100;
+  const ov = 1 + CVN_PRICING_CONSTANTS.overheadRate;
+
+  // Tổng giá vốn tối đa để vẫn giữ được biên sàn 20%
+  const maxCogsAllowed = rev * (1 - floorMargin);
+  const maxDirectAllowed = maxCogsAllowed / ov;
+  const maxSubByFloorMargin =
+    rev > 0 ? Math.max(0, Math.round(maxDirectAllowed - nonLabor)) : params.ceilingTotal;
+
+  const effectiveCeiling =
+    rev > 0
+      ? Math.min(params.ceilingTotal, maxSubByFloorMargin)
+      : params.ceilingTotal;
+
+  const directWithProposed = nonLabor + proposed;
+  const cogsWithProposed = Math.round(directWithProposed * ov);
+  const projectedMarginPct =
+    rev > 0 ? Number((((rev - cogsWithProposed) / rev) * 100).toFixed(1)) : 0;
+
+  if (rev > 0 && proposed > maxSubByFloorMargin) {
+    return {
+      subFloor: params.floorTotal,
+      subStandard: params.standardTotal,
+      subCeilingByRatio: params.ceilingTotal,
+      maxSubByFloorMargin,
+      effectiveCeiling,
+      proposedTotal: proposed,
+      status: "MARGIN_EROSION",
+      projectedMarginPct,
+      overAmountVnd: proposed - maxSubByFloorMargin,
+      message: `Cảnh báo ăn mòn biên lãi sàn (<20%): Giá khoán vượt ngưỡng bảo vệ biên lãi ${Math.round(
+        proposed - maxSubByFloorMargin
+      ).toLocaleString("vi-VN")} đ. Cần đàm phán lại đội thợ hoặc điều chỉnh giá báo khách.`,
+    };
+  }
+
+  if (proposed > params.ceilingTotal && params.ceilingTotal > 0) {
+    return {
+      subFloor: params.floorTotal,
+      subStandard: params.standardTotal,
+      subCeilingByRatio: params.ceilingTotal,
+      maxSubByFloorMargin,
+      effectiveCeiling,
+      proposedTotal: proposed,
+      status: "OVER_CEILING",
+      projectedMarginPct,
+      overAmountVnd: proposed - params.ceilingTotal,
+      message: `Giá khoán vượt trần định mức +15% (${Math.round(
+        proposed - params.ceilingTotal
+      ).toLocaleString("vi-VN")} đ). Cần kiểm tra lại độ khó công trình.`,
+    };
+  }
+
+  if (proposed > 0 && proposed < params.floorTotal && params.floorTotal > 0) {
+    return {
+      subFloor: params.floorTotal,
+      subStandard: params.standardTotal,
+      subCeilingByRatio: params.ceilingTotal,
+      maxSubByFloorMargin,
+      effectiveCeiling,
+      proposedTotal: proposed,
+      status: "LOW_WARNING",
+      projectedMarginPct,
+      overAmountVnd: 0,
+      message:
+        "Giá khoán thấp hơn sàn 90%: Lưu ý thợ có thể từ chối nhận hoặc giảm chất lượng hoàn thiện.",
+    };
+  }
+
+  return {
+    subFloor: params.floorTotal,
+    subStandard: params.standardTotal,
+    subCeilingByRatio: params.ceilingTotal,
+    maxSubByFloorMargin,
+    effectiveCeiling,
+    proposedTotal: proposed,
+    status: "SAFE",
+    projectedMarginPct,
+    overAmountVnd: 0,
+    message:
+      "An toàn — Giá khoán nằm trong khung định mức CVN và không ăn mòn biên lãi sàn.",
+  };
+}
 
 export type TrafficLightStatus = "GREEN" | "YELLOW" | "RED";
 

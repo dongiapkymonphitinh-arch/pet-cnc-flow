@@ -92,7 +92,7 @@ const NAV_ITEMS: NavItem[] = [
 
 const PAGE_TITLES: Record<string, string> = {
   "/": "Không gian làm việc",
-  "/qs": "QS • Bóc tách khối lượng, Báo giá & Quyết toán",
+  "/qs": "QS • Dự toán BOQ, Công thợ khoán & Sản xuất",
   "/orders": "Danh sách Lệnh Sản Xuất",
   "/inventory": "Tồn kho nguyên liệu PET",
   "/misa-export": "Xuất chứng từ MISA & Lịch sử kho",

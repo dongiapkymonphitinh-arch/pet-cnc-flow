@@ -16,6 +16,7 @@ import {
   Search,
   Sparkles,
   Table2,
+  Trash2,
 } from "lucide-react";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useToast } from "@/components/providers/ToastProvider";
@@ -23,6 +24,7 @@ import { notifyTelegram } from "@/lib/telegram";
 import { detectSlaBreaches } from "@/lib/ai/factoryAnalytics";
 import { OrderFormModal } from "@/components/orders/OrderFormModal";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
+import { DeleteOrderModal } from "@/components/orders/DeleteOrderModal";
 import { OrderPipelineStepper } from "@/components/orders/OrderPipelineStepper";
 import { OrderCardSkeleton, TableSkeleton } from "@/components/ui/Skeleton";
 import {
@@ -49,6 +51,7 @@ export function ManagerWorkspace() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingOrder, setEditingOrder] = useState<ProductionOrder | null>(null);
   const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
+  const [deletingOrder, setDeletingOrder] = useState<ProductionOrder | null>(null);
   const [remindingId, setRemindingId] = useState<string | null>(null);
 
   const stats = useMemo(() => {
@@ -414,9 +417,7 @@ export function ManagerWorkspace() {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredOrders.map((order) => {
-                const canEdit =
-                  order.status === "PENDING_ACCOUNTANT" ||
-                  order.status === "REJECTED";
+                const canEdit = order.status !== "COMPLETED";
                 return (
                   <tr key={order.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3 font-extrabold text-slate-900 whitespace-nowrap">
@@ -457,6 +458,15 @@ export function ManagerWorkspace() {
                         )}
                         <button
                           type="button"
+                          onClick={() => setDeletingOrder(order)}
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                          aria-label={`Xóa lệnh ${order.order_code}`}
+                          title="Xóa lệnh"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setAuditOrder(order)}
                           className="rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-bold text-white hover:bg-slate-800"
                         >
@@ -473,8 +483,7 @@ export function ManagerWorkspace() {
       ) : (
         <div className="grid grid-cols-1 gap-3">
           {filteredOrders.map((order) => {
-            const canEdit =
-              order.status === "PENDING_ACCOUNTANT" || order.status === "REJECTED";
+            const canEdit = order.status !== "COMPLETED";
             return (
               <div
                 key={order.id}
@@ -558,9 +567,18 @@ export function ManagerWorkspace() {
                         className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100"
                       >
                         <Edit3 className="h-3.5 w-3.5" />
-                        {order.status === "REJECTED" ? "Sửa & Gửi lại" : "Sửa"}
+                        {order.status === "REJECTED" ? "Sửa & Gửi lại" : "Điều chỉnh"}
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => setDeletingOrder(order)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Xóa
+                    </button>
 
                     {order.status !== "COMPLETED" && (
                       <button
@@ -607,6 +625,11 @@ export function ManagerWorkspace() {
       <AuditTrailModal
         order={auditOrder}
         onClose={() => setAuditOrder(null)}
+      />
+
+      <DeleteOrderModal
+        order={deletingOrder}
+        onClose={() => setDeletingOrder(null)}
       />
     </div>
   );

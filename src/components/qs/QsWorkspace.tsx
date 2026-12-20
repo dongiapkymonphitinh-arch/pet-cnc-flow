@@ -4,13 +4,13 @@ import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
+  Boxes,
   Calculator,
-  CreditCard,
   FilePlus2,
   FolderKanban,
+  HardHat,
   Search,
   TrendingUp,
-  Wallet,
 } from "lucide-react";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { calcProjectFinancials } from "@/lib/qs/calculations";
@@ -61,8 +61,9 @@ export function QsWorkspace() {
 
   const portfolioKpis = useMemo(() => {
     let totalContract = 0;
-    let totalPaid = 0;
-    let totalRemaining = 0;
+    let totalLaborBudget = 0;
+    let totalMaterialAndCnc = 0;
+    let totalEstimatedSheets = 0;
     let totalRevBeforeVat = 0;
     let totalActualProfit = 0;
 
@@ -72,8 +73,9 @@ export function QsWorkspace() {
       if (row.project.status === "CANCELLED") continue;
       activeProjectCount += 1;
       totalContract += row.fin.revenueAfterVat || row.project.total_revenue_after_vat;
-      totalPaid += row.fin.totalPaid;
-      totalRemaining += row.fin.remainingDebt;
+      totalLaborBudget += row.fin.totalLaborCostEstimate;
+      totalMaterialAndCnc += row.fin.totalMaterialAndCncCost;
+      totalEstimatedSheets += row.fin.estimatedTotalSheets;
       totalRevBeforeVat += row.fin.revenueBeforeVat;
       totalActualProfit += row.fin.actualProfit;
     }
@@ -86,8 +88,9 @@ export function QsWorkspace() {
     return {
       activeProjectCount,
       totalContract,
-      totalPaid,
-      totalRemaining,
+      totalLaborBudget,
+      totalMaterialAndCnc,
+      totalEstimatedSheets,
       avgActualMargin,
     };
   }, [enrichedProjects]);
@@ -131,10 +134,10 @@ export function QsWorkspace() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-            QS • Bóc tách khối lượng, Báo giá & Quyết toán
+            QS • Dự toán BOQ, Công thợ khoán & Sản xuất
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Quy đổi diện tích m² → tấm PET 1200×2400mm, xuất Báo giá PDF, phát Lệnh SX 1 chạm và đối chiếu Lãi/Lỗ thực tế sau CNC.
+            Quy đổi diện tích m² → tấm PET 1200×2400mm, tính giá công thợ khoán (K × H), xuất Báo giá PDF và phát Lệnh SX 1 chạm.
           </p>
         </div>
 
@@ -172,31 +175,31 @@ export function QsWorkspace() {
 
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>Doanh thu đã thu</span>
-            <span className="h-7 w-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-              <Wallet className="h-3.5 w-3.5" />
+            <span>Tổng quỹ công thợ khoán</span>
+            <span className="h-7 w-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
+              <HardHat className="h-3.5 w-3.5" />
             </span>
           </div>
-          <div className="text-lg sm:text-xl font-extrabold text-emerald-700 mt-2 tabular-nums">
-            {formatVnd(portfolioKpis.totalPaid)}
+          <div className="text-lg sm:text-xl font-extrabold text-amber-700 mt-2 tabular-nums">
+            {formatVnd(portfolioKpis.totalLaborBudget)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            Gồm tạm ứng & thanh toán đợt
+            Theo hệ số độ khó K × chiều cao H
           </div>
         </div>
 
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>Công nợ còn phải thu</span>
-            <span className="h-7 w-7 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
-              <CreditCard className="h-3.5 w-3.5" />
+            <span>Vật tư PET & Gia công CNC</span>
+            <span className="h-7 w-7 rounded-lg bg-sky-50 text-sky-600 flex items-center justify-center">
+              <Boxes className="h-3.5 w-3.5" />
             </span>
           </div>
-          <div className="text-lg sm:text-xl font-extrabold text-rose-600 mt-2 tabular-nums">
-            {formatVnd(portfolioKpis.totalRemaining)}
+          <div className="text-lg sm:text-xl font-extrabold text-slate-900 mt-2 tabular-nums">
+            {formatVnd(portfolioKpis.totalMaterialAndCnc)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            Theo dõi đến khi quyết toán
+            Dự toán {portfolioKpis.totalEstimatedSheets} tấm PET chuẩn
           </div>
         </div>
 
@@ -357,13 +360,13 @@ export function QsWorkspace() {
                 <div className="flex flex-wrap items-center gap-5 shrink-0">
                   <div className="text-left lg:text-right">
                     <div className="text-[11px] font-semibold text-slate-400 uppercase">
-                      Giá trị HĐ / Đã thu
+                      Giá trị HĐ / Công thợ khoán
                     </div>
                     <div className="text-sm font-extrabold text-slate-900 tabular-nums">
                       {formatVnd(fin.revenueAfterVat || project.total_revenue_after_vat)}
                     </div>
-                    <div className="text-xs text-emerald-700 font-semibold tabular-nums">
-                      Đã thu {fin.paidPct}% ({formatVnd(fin.totalPaid)})
+                    <div className="text-xs text-amber-700 font-semibold tabular-nums">
+                      Công thợ: {formatVnd(fin.totalLaborCostEstimate)}
                     </div>
                   </div>
 
