@@ -1,17 +1,20 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   Award,
+  Banknote,
   BarChart3,
   Boxes,
   CheckCircle2,
   ClipboardCheck,
   Database,
   Eye,
+  GitBranch,
   Lock,
+  Monitor,
   Sparkles,
   TrendingDown,
 } from "lucide-react";
@@ -28,10 +31,12 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { exportAiDatasetCsv, exportAiDatasetJson } from "@/lib/misaColumns";
 import { calcProjectFinancials } from "@/lib/qs/calculations";
+import { PIPELINE_GATES } from "@/lib/pipeline/pipelineEngine";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
 import { KpiGridSkeleton } from "@/components/ui/Skeleton";
 import {
@@ -41,6 +46,7 @@ import {
   toVietnamDateString,
   type OrderStatus,
   type ProductionOrder,
+  type ProjectPipeline,
 } from "@/lib/types";
 
 type PeriodFilter = "WEEK" | "MONTH" | "QUARTER" | "ALL";
@@ -84,9 +90,71 @@ export function GmDashboardView() {
     qsPayments,
     loading,
   } = useWorkspace();
+  const supabase = useMemo(() => createSupabaseBrowserClient(), []);
   const { showToast } = useToast();
   const [period, setPeriod] = useState<PeriodFilter>("MONTH");
   const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
+  const [pipelines, setPipelines] = useState<ProjectPipeline[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    supabase
+      .from("project_pipelines")
+      .select("*")
+      .order("updated_at", { ascending: false })
+      .limit(200)
+      .then(({ data, error }) => {
+        if (active && !error && data) {
+          setPipelines(data as ProjectPipeline[]);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [supabase]);
+
+  const pipelineCashflow = useMemo(() => {
+    let totalContract = 0;
+    let totalPaid = 0;
+    let acceptedUnpaid = 0;
+    let awaitingDepositCount = 0;
+    const byGate: Record<string, number> = {};
+
+    for (const p of pipelines) {
+      const val = Number(p.contract_value_after_vat || 0);
+      const paid = Number(p.paid_amount_vnd || 0);
+      const rem = Math.max(0, val - paid);
+      totalContract += val;
+      totalPaid += paid;
+      byGate[p.current_gate] = (byGate[p.current_gate] || 0) + 1;
+      if (
+        (p.current_gate === "INSTALLED_ACCEPTED" ||
+          p.current_gate === "AR_COLLECTION") &&
+        rem > 0
+      ) {
+        acceptedUnpaid += rem;
+      }
+      if (p.current_gate === "DEPOSIT_LOCK" && !p.deposit_confirmed) {
+        awaitingDepositCount += 1;
+      }
+    }
+
+    const collectionPct =
+      totalContract > 0
+        ? Math.min(100, Math.round((totalPaid / totalContract) * 100))
+        : 0;
+
+    return {
+      count: pipelines.length,
+      totalContract,
+      totalPaid,
+      totalRemaining: Math.max(0, totalContract - totalPaid),
+      acceptedUnpaid,
+      awaitingDepositCount,
+      collectionPct,
+      byGate,
+    };
+  }, [pipelines]);
 
   const qsFinancialSummary = useMemo(() => {
     let totalContract = 0;
@@ -298,6 +366,88 @@ export function GmDashboardView() {
           <span>
             Chế độ Ban Giám Đốc (Chỉ xem): Toàn bộ số liệu được tổng hợp tự động theo thời gian thực từ xưởng và QS.
           </span>
+        </div>
+      )}
+
+      {/* Live 8-Gate Pipeline Cashflow & AR Collection Radar */}
+      {pipelineCashflow.count > 0 && (
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-extrabold text-indigo-700">
+                <Banknote className="h-3.5 w-3.5" />
+                Dòng tiền & Công nợ 8 Cổng Thời gian thực ({pipelineCashflow.count} hồ sơ)
+              </div>
+              <h2 className="text-base font-extrabold text-slate-900 mt-1">
+                Tổng quan Tiền về MB Bank & Phễu Điều phối Toàn Công Ty
+              </h2>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/tv"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-2 text-xs font-bold text-slate-800"
+              >
+                <Monitor className="h-3.5 w-3.5 text-indigo-600" />
+                Màn hình TV Xưởng
+              </Link>
+              <Link
+                href="/pipeline"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 px-3 py-2 text-xs font-bold text-white"
+              >
+                <GitBranch className="h-3.5 w-3.5 text-amber-400" />
+                Mở Kanban 8 Cổng
+              </Link>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <div className="text-[11px] font-bold text-slate-500">
+                Tổng giá trị HĐ (gồm VAT)
+              </div>
+              <div className="text-lg sm:text-xl font-black text-slate-900 mt-1 tabular-nums">
+                {formatVnd(pipelineCashflow.totalContract)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+              <div className="text-[11px] font-bold text-emerald-700">
+                Đã thu về ({pipelineCashflow.collectionPct}%)
+              </div>
+              <div className="text-lg sm:text-xl font-black text-emerald-800 mt-1 tabular-nums">
+                {formatVnd(pipelineCashflow.totalPaid)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3.5">
+              <div className="text-[11px] font-bold text-rose-700">
+                Đã nghiệm thu — Chưa thu nợ
+              </div>
+              <div className="text-lg sm:text-xl font-black text-rose-800 mt-1 tabular-nums">
+                {formatVnd(pipelineCashflow.acceptedUnpaid)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+              <div className="text-[11px] font-bold text-amber-800">
+                Đang chờ cọc mở khóa SX
+              </div>
+              <div className="text-lg sm:text-xl font-black text-amber-900 mt-1 tabular-nums">
+                {pipelineCashflow.awaitingDepositCount} đơn
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+            {PIPELINE_GATES.map((g) => (
+              <span
+                key={g.gate}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold ${g.badgeClass}`}
+              >
+                B{g.step} {g.shortLabel}:{" "}
+                <strong className="tabular-nums">
+                  {pipelineCashflow.byGate[g.gate] || 0}
+                </strong>
+              </span>
+            ))}
+          </div>
         </div>
       )}
 

@@ -5,7 +5,9 @@ import {
   AlertTriangle,
   BellRing,
   CheckCircle2,
+  Columns3,
   GitBranch,
+  LayoutGrid,
   Plus,
   RefreshCw,
   Search,
@@ -46,6 +48,8 @@ export default function PipelinePage() {
   const [projects, setProjects] = useState<ProjectPipeline[]>([]);
   const [loading, setLoading] = useState(true);
   const [schemaMissing, setSchemaMissing] = useState(false);
+  const [permissionMissing, setPermissionMissing] = useState(false);
+  const [viewMode, setViewMode] = useState<"KANBAN" | "GRID">("KANBAN");
 
   const [gateFilter, setGateFilter] = useState<"ALL" | PipelineGate>("ALL");
   const [search, setSearch] = useState("");
@@ -157,17 +161,26 @@ export default function PipelinePage() {
         .limit(200);
 
       if (error) {
+        if (error.code === "42501") {
+          setPermissionMissing(true);
+          setSchemaMissing(false);
+          setProjects([]);
+          return;
+        }
         if (
           error.code === "42P01" ||
-          error.message.includes("project_pipelines")
+          error.message.includes("does not exist") ||
+          error.message.includes("schema cache")
         ) {
           setSchemaMissing(true);
+          setPermissionMissing(false);
           setProjects([]);
           return;
         }
         throw error;
       }
       setSchemaMissing(false);
+      setPermissionMissing(false);
       setProjects((data ?? []) as ProjectPipeline[]);
     } catch (err) {
       showToast({
@@ -183,6 +196,24 @@ export default function PipelinePage() {
   useEffect(() => {
     void loadPipelines();
   }, [loadPipelines]);
+
+  // Supabase Realtime sync for project_pipelines
+  useEffect(() => {
+    const channel = supabase
+      .channel("cvn-pipelines-live")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "project_pipelines" },
+        () => {
+          void loadPipelines();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [supabase, loadPipelines]);
 
   // Live CVN Technical Sale Guard warnings while typing
   const liveSaleWarnings = useMemo(
@@ -436,7 +467,21 @@ export default function PipelinePage() {
         </div>
       </div>
 
-      {schemaMissing ? (
+      {permissionMissing ? (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-900 space-y-2">
+          <div className="font-extrabold">
+            Bảng <code>project_pipelines</code> đã tạo nhưng chưa cấp quyền GRANT cho role authenticated (lỗi 42501)
+          </div>
+          <p className="text-xs">
+            Chạy dòng SQL sau trong Supabase SQL Editor rồi bấm F5:
+          </p>
+          <pre className="rounded-xl bg-slate-900 text-amber-300 p-3 text-xs overflow-x-auto">
+{`GRANT USAGE ON SCHEMA public TO authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_pipelines TO authenticated, service_role;
+NOTIFY pgrst, 'reload schema';`}
+          </pre>
+        </div>
+      ) : schemaMissing ? (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900 space-y-2">
           <div className="font-extrabold">
             Cần chạy 1 lần file SQL Đợt 2 để mở Đường ống Điều phối 8 Cổng
@@ -533,19 +578,47 @@ export default function PipelinePage() {
               ))}
             </div>
 
-            <div className="relative w-full sm:w-64 shrink-0">
-              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Tìm mã đơn, công trình, khách..."
-                className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs"
-              />
+            <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+              <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setViewMode("KANBAN")}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                    viewMode === "KANBAN"
+                      ? "bg-slate-900 text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Columns3 className="h-3.5 w-3.5" />
+                  Kanban 8 Cổng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("GRID")}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                    viewMode === "GRID"
+                      ? "bg-slate-900 text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  Dạng lưới
+                </button>
+              </div>
+              <div className="relative flex-1 sm:w-56">
+                <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Tìm mã đơn, công trình, khách..."
+                  className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-2 text-xs"
+                />
+              </div>
             </div>
           </div>
 
-          {/* Pipeline Cards */}
+          {/* Pipeline Board (Kanban 8 Columns OR Card Grid) */}
           {filtered.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-2">
               <CheckCircle2 className="h-10 w-10 text-slate-300 mx-auto" />
@@ -555,6 +628,107 @@ export default function PipelinePage() {
               <p className="text-xs text-slate-500">
                 Bấm “Tiếp nhận Đơn mới (Sale)” để tạo đơn đầu tiên chạy xuyên suốt 8 cổng — AI tự soát lỗi kỹ thuật ngay khi nhập!
               </p>
+            </div>
+          ) : viewMode === "KANBAN" ? (
+            <div className="overflow-x-auto pb-3">
+              <div className="flex gap-3 min-w-max items-start">
+                {PIPELINE_GATES.filter(
+                  (g) => gateFilter === "ALL" || gateFilter === g.gate
+                ).map((g) => {
+                  const colItems = filtered.filter(
+                    (p) => p.current_gate === g.gate
+                  );
+                  const colTotalValue = colItems.reduce(
+                    (sum, p) => sum + Number(p.contract_value_after_vat || 0),
+                    0
+                  );
+                  return (
+                    <div
+                      key={g.gate}
+                      className="w-[290px] shrink-0 rounded-2xl border border-slate-200/90 bg-slate-50/80 p-3 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-black ${g.badgeClass}`}
+                            >
+                              B{g.step}
+                            </span>
+                            <span className="text-xs font-extrabold text-slate-900 truncate">
+                              {g.shortLabel}
+                            </span>
+                          </div>
+                          {colTotalValue > 0 && (
+                            <div className="text-[10px] font-bold text-slate-500 mt-0.5 tabular-nums">
+                              {formatVnd(colTotalValue)}
+                            </div>
+                          )}
+                        </div>
+                        <span className="h-6 min-w-[24px] rounded-full bg-slate-900 text-white px-1.5 text-[11px] font-black flex items-center justify-center tabular-nums">
+                          {colItems.length}
+                        </span>
+                      </div>
+
+                      {colItems.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-slate-200 bg-white/60 py-6 text-center text-[11px] font-medium text-slate-400">
+                          Trống
+                        </div>
+                      ) : (
+                        <div className="space-y-2 max-h-[65vh] overflow-y-auto pr-0.5">
+                          {colItems.map((p) => {
+                            const rem = Math.max(
+                              0,
+                              Number(p.contract_value_after_vat || 0) -
+                                Number(p.paid_amount_vnd || 0)
+                            );
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => setSelectedProject(p)}
+                                className="w-full text-left rounded-xl border border-slate-200 bg-white p-3 hover:border-slate-900 hover:shadow-sm transition-all space-y-1.5"
+                              >
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="rounded bg-slate-900 text-amber-400 px-1.5 py-0.5 text-[10px] font-mono font-black">
+                                    {p.project_code}
+                                  </span>
+                                  {p.deposit_confirmed && (
+                                    <span className="text-[10px] font-extrabold text-emerald-700">
+                                      ✓ Cọc
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs font-extrabold text-slate-900 line-clamp-2">
+                                  {p.project_name}
+                                </div>
+                                <div className="text-[11px] text-slate-500 truncate">
+                                  {p.customer_name}
+                                  {p.pet_code_hint ? ` • ${p.pet_code_hint}` : ""}
+                                </div>
+                                <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 text-[11px]">
+                                  <span className="text-slate-400">
+                                    {formatDateVN(p.target_delivery_date)}
+                                  </span>
+                                  <span
+                                    className={`font-extrabold tabular-nums ${
+                                      rem > 0
+                                        ? "text-rose-700"
+                                        : "text-emerald-700"
+                                    }`}
+                                  >
+                                    {rem > 0 ? formatVnd(rem) : "✓ Đủ tiền"}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

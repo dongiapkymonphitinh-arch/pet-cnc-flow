@@ -131,3 +131,8 @@ CREATE POLICY "pipelines_delete_manager" ON public.project_pipelines
         AND p.role = 'MANAGER'
     )
   );
+
+
+GRANT USAGE ON SCHEMA public TO authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_pipelines TO authenticated, service_role;
+NOTIFY pgrst, 'reload schema';

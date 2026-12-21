@@ -15,6 +15,7 @@ import {
   Home,
   LogOut,
   MapPin,
+  Monitor,
   MoreHorizontal,
   RefreshCw,
   Search,
@@ -109,6 +110,14 @@ const NAV_ITEMS: NavItem[] = [
     icon: Sparkles,
     roles: ["GM", "MANAGER", "ACCOUNTANT", "QS"],
   },
+  {
+    href: "/tv",
+    label: "Màn hình TV Xưởng",
+    shortLabel: "TV Xưởng",
+    group: "OPS",
+    icon: Monitor,
+    roles: ["MANAGER", "QS", "WAREHOUSE", "CNC", "GM"],
+  },
 ];
 
 const PAGE_TITLES: Record<string, string> = {
@@ -118,6 +127,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/dxf-checker": "Kiểm lỗi File DXF • Giá thành Xưởng • Bảng giá Lịch sử",
   "/orders": "Danh sách Lệnh Sản Xuất",
   "/inventory": "Tồn kho nguyên liệu PET",
+  "/tv": "Bảng điều độ trực tiếp TV Xưởng (Realtime)",
   "/misa-export": "Xuất chứng từ MISA & Lịch sử kho",
   "/dashboard": "Báo cáo điều hành",
   "/ai-assistant": "Trung tâm Trợ lý AI",

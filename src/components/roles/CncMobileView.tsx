@@ -23,6 +23,7 @@ import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { notifyTelegram } from "@/lib/telegram";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
+import { RackSpotlightModal } from "@/components/inventory/RackSpotlightModal";
 import { OrderQrLabelModal } from "@/components/orders/OrderQrLabelModal";
 import { QcPreCutModal } from "@/components/workshop/QcPreCutModal";
 import { OverdueBadge } from "@/components/orders/OrderStatusBadge";
@@ -77,6 +78,12 @@ export function CncMobileView() {
   const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
   const [qrOrder, setQrOrder] = useState<ProductionOrder | null>(null);
   const [qcPreCutOrder, setQcPreCutOrder] = useState<ProductionOrder | null>(null);
+  const [spotlightTarget, setSpotlightTarget] = useState<{
+    rackLocation: string;
+    petCode: string;
+    thicknessMm: number;
+    batchLot: string;
+  } | null>(null);
 
   const pendingCnc = useMemo(
     () => orders.filter((o) => o.status === "PENDING_CNC"),
@@ -386,10 +393,21 @@ export function CncMobileView() {
                     {(rackLocation || batchLot) && (
                       <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                         {rackLocation && (
-                          <span className="inline-flex items-center gap-1 rounded-lg bg-sky-400/20 border border-sky-400/40 px-2 py-0.5 text-[11px] font-extrabold text-sky-200">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSpotlightTarget({
+                                rackLocation,
+                                petCode: order.pet_code,
+                                thicknessMm: order.thickness_mm,
+                                batchLot,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-sky-400/25 hover:bg-sky-400/40 border border-sky-400/60 px-2.5 py-1 text-[11px] font-extrabold text-sky-200 transition-colors"
+                          >
                             <MapPin className="h-3 w-3 shrink-0" />
-                            {rackLocation}
-                          </span>
+                            {rackLocation} • Xem Sơ đồ CAD
+                          </button>
                         )}
                         {batchLot && (
                           <span className="inline-flex items-center rounded-lg bg-white/10 px-2 py-0.5 text-[11px] font-mono font-bold text-slate-200">
@@ -832,6 +850,15 @@ export function CncMobileView() {
       <AuditTrailModal
         order={auditOrder}
         onClose={() => setAuditOrder(null)}
+      />
+
+      <RackSpotlightModal
+        open={Boolean(spotlightTarget)}
+        rackLocation={spotlightTarget?.rackLocation ?? ""}
+        petCode={spotlightTarget?.petCode ?? ""}
+        thicknessMm={spotlightTarget?.thicknessMm ?? 9}
+        batchLot={spotlightTarget?.batchLot ?? ""}
+        onClose={() => setSpotlightTarget(null)}
       />
 
       <OrderQrLabelModal

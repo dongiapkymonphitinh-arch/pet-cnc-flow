@@ -930,3 +930,21 @@ CREATE POLICY "pipelines_delete_manager" ON public.project_pipelines
     )
   );
 
+
+
+-- ============================================================================
+-- CẤP QUYỀN TRUY CẬP BẢNG CHO ROLE authenticated & service_role (BẮT BUỘC VỚI SUPABASE MỚI)
+-- Lưu ý: RLS (Row Level Security) vẫn kiểm soát chặt từng vai trò ở tầng dữ liệu.
+-- ============================================================================
+GRANT USAGE ON SCHEMA public TO authenticated, service_role;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+  public.warehouse_offcuts,
+  public.machine_maintenance_logs,
+  public.factory_cost_settings,
+  public.workshop_supplies_tools,
+  public.tool_supply_logs,
+  public.project_pipelines
+TO authenticated, service_role;
+
+NOTIFY pgrst, 'reload schema';
