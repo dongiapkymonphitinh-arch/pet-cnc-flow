@@ -59,6 +59,7 @@ export function PipelineDetailModal({
   const { showToast } = useToast();
 
   const isReadOnly = currentProfile.role === "GM";
+  const hideMoney = currentProfile.role === "SITE_SUPERVISOR";
   const canConfirmFinance = ["ACCOUNTANT", "MANAGER"].includes(
     currentProfile.role
   );
@@ -485,8 +486,9 @@ export function PipelineDetailModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {/* Financial Summary Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {/* Financial Summary Strip (hidden for SITE_SUPERVISOR) */}
+          {!hideMoney ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
               <div className="text-[10px] font-bold uppercase text-slate-500">
                 Giá trị HĐ (có VAT)
@@ -533,6 +535,20 @@ export function PipelineDetailModal({
               </div>
             </div>
           </div>
+          ) : (
+            <div className="rounded-xl border border-teal-200 bg-teal-50/60 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <span className="font-bold text-teal-900">Quy cách kỹ thuật: </span>
+                <strong className="text-slate-900">
+                  {project.pet_code_hint || "PET"} {project.thickness_mm}mm •{" "}
+                  {project.estimated_area_m2}m²
+                </strong>
+              </div>
+              <span className="rounded-full bg-white border border-teal-200 px-2.5 py-0.5 text-[11px] font-bold text-teal-800">
+                Chế độ Giám sát thi công (Ẩn thông tin tài chính)
+              </span>
+            </div>
+          )}
 
           {/* Sale AI Warnings (if any) */}
           {Array.isArray(project.sale_ai_warnings) &&

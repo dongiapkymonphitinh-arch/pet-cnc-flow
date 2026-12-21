@@ -10,12 +10,23 @@ const ALLOWED_TARGET_ROLES = new Set<UserRole>([
   "WAREHOUSE",
   "CNC",
   "GM",
+  "SALE",
+  "SITE_SUPERVISOR",
 ]);
 
 export async function POST(request: Request) {
   try {
     const auth = await requireActiveProfile(
-      ["MANAGER", "QS", "ACCOUNTANT", "WAREHOUSE", "CNC", "GM"],
+      [
+        "MANAGER",
+        "QS",
+        "ACCOUNTANT",
+        "WAREHOUSE",
+        "CNC",
+        "GM",
+        "SALE",
+        "SITE_SUPERVISOR",
+      ],
       "Tài khoản không hợp lệ."
     );
     if (!auth.ok) return auth.response;

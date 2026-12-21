@@ -4,7 +4,9 @@ export type UserRole =
   | "WAREHOUSE"
   | "CNC"
   | "GM"
-  | "QS";
+  | "QS"
+  | "SALE"
+  | "SITE_SUPERVISOR";
 
 export type OrderStatus =
   | "PENDING_ACCOUNTANT"
@@ -373,6 +375,8 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   WAREHOUSE: "Thủ kho",
   CNC: "Vận hành CNC",
   GM: "Ban Giám Đốc",
+  SALE: "Kinh doanh (Sale)",
+  SITE_SUPERVISOR: "Giám sát thi công",
 };
 
 export const ROLE_BADGE_CLASSES: Record<UserRole, string> = {
@@ -382,6 +386,8 @@ export const ROLE_BADGE_CLASSES: Record<UserRole, string> = {
   WAREHOUSE: "bg-amber-50 text-amber-800 border-amber-200",
   CNC: "bg-emerald-50 text-emerald-700 border-emerald-200",
   GM: "bg-slate-900 text-white border-slate-900",
+  SALE: "bg-rose-50 text-rose-700 border-rose-200",
+  SITE_SUPERVISOR: "bg-teal-50 text-teal-800 border-teal-200",
 };
 
 export const STATUS_LABELS: Record<OrderStatus, string> = {

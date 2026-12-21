@@ -45,7 +45,8 @@ export default function PipelinePage() {
   const { currentProfile, orders } = useWorkspace();
   const { showToast } = useToast();
 
-  const canCreate = currentProfile.role !== "GM";
+  const canCreate = !["GM", "SITE_SUPERVISOR"].includes(currentProfile.role);
+  const hideMoney = currentProfile.role === "SITE_SUPERVISOR";
 
   const [projects, setProjects] = useState<ProjectPipeline[]>([]);
   const [loading, setLoading] = useState(true);
@@ -437,7 +438,7 @@ export default function PipelinePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {totalUnpaidAcceptedDebt > 0 && (
+          {!hideMoney && totalUnpaidAcceptedDebt > 0 && (
             <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-right">
               <div className="text-[10px] font-extrabold uppercase text-rose-700">
                 Công nợ đã nghiệm thu chưa thu
@@ -674,7 +675,7 @@ NOTIFY pgrst, 'reload schema';`}
                               {g.shortLabel}
                             </span>
                           </div>
-                          {colTotalValue > 0 && (
+                          {!hideMoney && colTotalValue > 0 && (
                             <div className="text-[10px] font-bold text-slate-500 mt-0.5 tabular-nums">
                               {formatVnd(colTotalValue)}
                             </div>
@@ -725,15 +726,21 @@ NOTIFY pgrst, 'reload schema';`}
                                   <span className="text-slate-400">
                                     {formatDateVN(p.target_delivery_date)}
                                   </span>
-                                  <span
-                                    className={`font-extrabold tabular-nums ${
-                                      rem > 0
-                                        ? "text-rose-700"
-                                        : "text-emerald-700"
-                                    }`}
-                                  >
-                                    {rem > 0 ? formatVnd(rem) : "✓ Đủ tiền"}
-                                  </span>
+                                  {!hideMoney ? (
+                                    <span
+                                      className={`font-extrabold tabular-nums ${
+                                        rem > 0
+                                          ? "text-rose-700"
+                                          : "text-emerald-700"
+                                      }`}
+                                    >
+                                      {rem > 0 ? formatVnd(rem) : "✓ Đủ tiền"}
+                                    </span>
+                                  ) : (
+                                    <span className="font-bold text-teal-700">
+                                      {p.estimated_area_m2}m²
+                                    </span>
+                                  )}
                                 </div>
                               </button>
                             );
@@ -808,13 +815,19 @@ NOTIFY pgrst, 'reload schema';`}
                       <span className="text-slate-500">
                         Hạn: <strong>{formatDateVN(p.target_delivery_date)}</strong>
                       </span>
-                      <span
-                        className={`font-extrabold tabular-nums ${
-                          rem > 0 ? "text-rose-700" : "text-emerald-700"
-                        }`}
-                      >
-                        {rem > 0 ? `Còn thu ${formatVnd(rem)}` : "✓ Đã thu đủ"}
-                      </span>
+                      {!hideMoney ? (
+                        <span
+                          className={`font-extrabold tabular-nums ${
+                            rem > 0 ? "text-rose-700" : "text-emerald-700"
+                          }`}
+                        >
+                          {rem > 0 ? `Còn thu ${formatVnd(rem)}` : "✓ Đã thu đủ"}
+                        </span>
+                      ) : (
+                        <span className="font-bold text-teal-700">
+                          {p.estimated_area_m2}m²
+                        </span>
+                      )}
                     </div>
                   </button>
                 );

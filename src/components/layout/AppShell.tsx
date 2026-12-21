@@ -44,7 +44,7 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: "Việc tôi",
     group: "OPS",
     icon: Home,
-    roles: ["MANAGER", "QS", "ACCOUNTANT", "WAREHOUSE", "CNC", "GM"],
+    roles: ["MANAGER", "QS", "ACCOUNTANT", "WAREHOUSE", "CNC", "GM", "SALE", "SITE_SUPERVISOR"],
   },
   {
     href: "/pipeline",
@@ -52,7 +52,7 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: "8 Cổng",
     group: "QS",
     icon: GitBranch,
-    roles: ["MANAGER", "QS", "ACCOUNTANT", "WAREHOUSE", "CNC", "GM"],
+    roles: ["MANAGER", "QS", "ACCOUNTANT", "WAREHOUSE", "CNC", "GM", "SALE", "SITE_SUPERVISOR"],
   },
   {
     href: "/qs",
@@ -84,7 +84,7 @@ const NAV_ITEMS: NavItem[] = [
     shortLabel: "Tồn kho",
     group: "OPS",
     icon: Boxes,
-    roles: ["MANAGER", "QS", "ACCOUNTANT", "WAREHOUSE", "CNC", "GM"],
+    roles: ["MANAGER", "QS", "ACCOUNTANT", "WAREHOUSE", "CNC", "GM", "SALE", "SITE_SUPERVISOR"],
   },
   {
     href: "/misa-export",

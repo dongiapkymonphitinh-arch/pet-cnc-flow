@@ -11,6 +11,8 @@ const VALID_ROLES: UserRole[] = [
   "WAREHOUSE",
   "CNC",
   "GM",
+  "SALE",
+  "SITE_SUPERVISOR",
 ];
 
 // Phân quyền chặt chẽ: vai trò nào được phép phát sự kiện thông báo nào (GM luôn read-only)

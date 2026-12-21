@@ -7,6 +7,8 @@ import { AccountantWorkspace } from "@/components/roles/AccountantWorkspace";
 import { WarehouseMobileView } from "@/components/roles/WarehouseMobileView";
 import { CncMobileView } from "@/components/roles/CncMobileView";
 import { GmDashboardView } from "@/components/roles/GmDashboardView";
+import { SaleMobileView } from "@/components/roles/SaleMobileView";
+import { SiteSupervisorMobileView } from "@/components/roles/SiteSupervisorMobileView";
 import { QsWorkspace } from "@/components/qs/QsWorkspace";
 
 export default function RoleHomePage() {
@@ -23,6 +25,10 @@ export default function RoleHomePage() {
       return <WarehouseMobileView />;
     case "CNC":
       return <CncMobileView />;
+    case "SALE":
+      return <SaleMobileView />;
+    case "SITE_SUPERVISOR":
+      return <SiteSupervisorMobileView />;
     case "GM":
       return <GmDashboardView />;
     default:

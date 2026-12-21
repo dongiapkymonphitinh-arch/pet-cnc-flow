@@ -6,7 +6,7 @@ import { runMultiAiText } from "@/lib/ai/multiAi";
 export async function POST(request: Request) {
   try {
     const auth = await requireActiveProfile(
-      ["MANAGER", "QS", "ACCOUNTANT", "WAREHOUSE", "CNC"],
+      ["MANAGER", "QS", "ACCOUNTANT", "WAREHOUSE", "CNC", "SALE", "SITE_SUPERVISOR"],
       "Bạn không có quyền sử dụng AI tách đơn Pipeline."
     );
     if (!auth.ok) return auth.response;
