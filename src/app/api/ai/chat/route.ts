@@ -3,8 +3,25 @@ import { requireActiveProfile } from "@/lib/supabase/authGuard";
 import { buildFactoryContextSummary } from "@/lib/ai/factoryAnalytics";
 import { buildCvnAiBrainPrompt } from "@/lib/ai/cvnKnowledgeBase";
 import { isGeminiConfigured } from "@/lib/ai/gemini";
-import { isGroqConfigured, normalizeAiMode, runMultiAiText } from "@/lib/ai/multiAi";
-import type { ProductionOrder, Profile, WarehouseInventory } from "@/lib/types";
+import {
+  isGroqConfigured,
+  isOpenRouterConfigured,
+  isXaiConfigured,
+  normalizeAiMode,
+  runMultiAiText,
+} from "@/lib/ai/multiAi";
+import {
+  computeMaterialAtp,
+  computeSmartCncBatches,
+  type OffcutLite,
+} from "@/lib/ai/smartFactoryBrain";
+import { detectPipelineBottlenecks } from "@/lib/pipeline/pipelineEngine";
+import type {
+  ProductionOrder,
+  Profile,
+  ProjectPipeline,
+  WarehouseInventory,
+} from "@/lib/types";
 
 interface ChatMessageInput {
   role: "user" | "assistant";
@@ -58,18 +75,33 @@ export async function POST(request: Request) {
       );
     }
 
-    const [ordersRes, invRes, profilesRes] = await Promise.all([
-      auth.supabase
-        .from("production_orders")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(500),
-      auth.supabase
-        .from("warehouse_inventory")
-        .select("*")
-        .order("pet_code", { ascending: true }),
-      auth.supabase.from("profiles").select("*"),
-    ]);
+    const [ordersRes, invRes, profilesRes, pipelinesRes, offcutsRes, toolsRes] =
+      await Promise.all([
+        auth.supabase
+          .from("production_orders")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(500),
+        auth.supabase
+          .from("warehouse_inventory")
+          .select("*")
+          .order("pet_code", { ascending: true }),
+        auth.supabase.from("profiles").select("*"),
+        auth.supabase
+          .from("project_pipelines")
+          .select("*")
+          .order("updated_at", { ascending: false })
+          .limit(200),
+        auth.supabase
+          .from("warehouse_offcuts")
+          .select("id, pet_code, thickness_mm, width_mm, height_mm, qty, rack_location, status")
+          .eq("status", "AVAILABLE")
+          .limit(200),
+        auth.supabase
+          .from("workshop_supplies_tools")
+          .select("item_code, item_name, status, borrowed_by_name, borrowed_project, expected_return_date, stock_qty, min_stock_qty")
+          .limit(200),
+      ]);
 
     if (ordersRes.error || invRes.error || profilesRes.error) {
       return NextResponse.json(
@@ -81,6 +113,13 @@ export async function POST(request: Request) {
     const allOrders = (ordersRes.data ?? []) as ProductionOrder[];
     const inventory = (invRes.data ?? []) as WarehouseInventory[];
     const profiles = (profilesRes.data ?? []) as Profile[];
+    const pipelines = pipelinesRes.error
+      ? []
+      : ((pipelinesRes.data ?? []) as ProjectPipeline[]);
+    const offcuts = offcutsRes.error
+      ? []
+      : ((offcutsRes.data ?? []) as OffcutLite[]);
+    const tools = toolsRes.error ? [] : (toolsRes.data ?? []);
 
     const profileMap: Record<string, Profile> = {};
     for (const p of profiles) profileMap[p.id] = p;
@@ -92,7 +131,69 @@ export async function POST(request: Request) {
       "Toàn bộ dữ liệu trực tiếp"
     );
 
-    if (!isGeminiConfigured() && !isGroqConfigured()) {
+    const materialAtp = computeMaterialAtp(allOrders, inventory, offcuts);
+    const cncSchedule = computeSmartCncBatches(allOrders, inventory);
+    const pipelineAlerts = detectPipelineBottlenecks(pipelines, allOrders);
+
+    const extendedCompanyBrain = {
+      ...summary,
+      materialAtpShortagesAndReuse: materialAtp.slice(0, 15).map((r) => ({
+        petCode: r.petCode,
+        thicknessMm: r.thicknessMm,
+        rackLocation: r.rackLocation,
+        currentStock: r.currentStockSheets,
+        pendingDeduction: r.pendingDeductionSheets,
+        shortage: r.shortageSheets,
+        severity: r.severity,
+        reusableOffcutsCount: r.matchingOffcutsCount,
+        reusableOffcutsAreaM2: r.matchingOffcutsAreaM2,
+        offcutLocations: r.offcutLocations,
+      })),
+      smartCncSchedule: {
+        totalQueueSheets: cncSchedule.totalSheets,
+        totalEstimatedHours: Number((cncSchedule.totalMinutes / 60).toFixed(1)),
+        estimatedShiftDays: cncSchedule.estimatedShiftDays,
+        batches: cncSchedule.batches.slice(0, 10).map((b) => ({
+          petCode: b.petCode,
+          thicknessMm: b.thicknessMm,
+          totalSheets: b.totalSheets,
+          estimatedMinutes: b.estimatedMinutes,
+          earliestDueDate: b.earliestDueDate,
+          orderCodes: b.orders.map((o) => o.order_code),
+        })),
+      },
+      pipeline8Gates: {
+        totalProjects: pipelines.length,
+        bottlenecks: pipelineAlerts.slice(0, 10),
+        openProjects: pipelines
+          .filter((p) => p.current_gate !== "CLOSED_PAID")
+          .slice(0, 25)
+          .map((p) => ({
+            code: p.project_code,
+            name: p.project_name,
+            customer: p.customer_name,
+            gate: p.current_gate,
+            contractAfterVat: p.contract_value_after_vat,
+            paid: p.paid_amount_vnd,
+            remainingDebt: Math.max(
+              0,
+              Number(p.contract_value_after_vat || 0) - Number(p.paid_amount_vnd || 0)
+            ),
+            depositConfirmed: p.deposit_confirmed,
+            targetDate: p.target_delivery_date,
+          })),
+      },
+      borrowedTools: tools.filter(
+        (t: { status?: string }) => t.status === "BORROWED"
+      ),
+    };
+
+    if (
+      !isGeminiConfigured() &&
+      !isGroqConfigured() &&
+      !isOpenRouterConfigured() &&
+      !isXaiConfigured()
+    ) {
       const topOp = summary.fairKpis[0];
       const crit = summary.inventoryForecast.filter(
         (i) => i.riskLevel === "CRITICAL"
@@ -131,8 +232,8 @@ Quy tắc BẮT BUỘC:
 
 ${cvnBrain}
 
-DỮ LIỆU XƯỞNG THỜI GIAN THỰC:
-${JSON.stringify(summary)}`;
+DỮ LIỆU TOÀN CÔNG TY THỜI GIAN THỰC (Lệnh SX, Kho PET, Phôi dư, Lịch gom ca CNC, Đường ống 8 Cổng & Công nợ, Dụng cụ):
+${JSON.stringify(extendedCompanyBrain)}`;
 
     const aiRes = await runMultiAiText({
       mode: aiMode,

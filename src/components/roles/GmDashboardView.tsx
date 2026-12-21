@@ -38,6 +38,7 @@ import { exportAiDatasetCsv, exportAiDatasetJson } from "@/lib/misaColumns";
 import { calcProjectFinancials } from "@/lib/qs/calculations";
 import { PIPELINE_GATES } from "@/lib/pipeline/pipelineEngine";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
+import { SmartFactoryBrainPanel } from "@/components/workshop/SmartFactoryBrainPanel";
 import { KpiGridSkeleton } from "@/components/ui/Skeleton";
 import {
   DEFECT_GROUP_MAP,
@@ -450,6 +451,9 @@ export function GmDashboardView() {
           </div>
         </div>
       )}
+
+      {/* Smart Factory Brain: Material ATP + Offcut Reuse + Smart CNC Batching */}
+      <SmartFactoryBrainPanel />
 
       {/* Header + Period Filter */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">

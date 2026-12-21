@@ -26,6 +26,7 @@ import { OrderFormModal } from "@/components/orders/OrderFormModal";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
 import { DeleteOrderModal } from "@/components/orders/DeleteOrderModal";
 import { OrderPipelineStepper } from "@/components/orders/OrderPipelineStepper";
+import { SmartFactoryBrainPanel } from "@/components/workshop/SmartFactoryBrainPanel";
 import { OrderCardSkeleton, TableSkeleton } from "@/components/ui/Skeleton";
 import {
   OrderStatusBadge,
@@ -185,6 +186,9 @@ export function ManagerWorkspace() {
           </Link>
         </div>
       )}
+
+      {/* Smart Factory Brain: Material ATP + Offcut Reuse + Smart CNC Batching */}
+      <SmartFactoryBrainPanel />
 
       {/* Minimalist KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">

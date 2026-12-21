@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Banknote,
   BellRing,
   CheckCircle2,
   Columns3,
@@ -23,6 +24,7 @@ import {
   PIPELINE_GATES,
 } from "@/lib/pipeline/pipelineEngine";
 import { PipelineDetailModal } from "@/components/pipeline/PipelineDetailModal";
+import { MbBankReconcileModal } from "@/components/pipeline/MbBankReconcileModal";
 import { Modal } from "@/components/ui/Modal";
 import {
   formatDateVN,
@@ -56,6 +58,7 @@ export default function PipelinePage() {
   const [selectedProject, setSelectedProject] = useState<ProjectPipeline | null>(
     null
   );
+  const [reconcileOpen, setReconcileOpen] = useState(false);
   const [nudgingId, setNudgingId] = useState<string | null>(null);
 
   // Create Sale Intake Modal
@@ -454,15 +457,27 @@ export default function PipelinePage() {
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </button>
 
-          {canCreate && !schemaMissing && (
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-slate-800"
-            >
-              <Plus className="h-4 w-4" />
-              Tiếp nhận Đơn mới (Sale)
-            </button>
+          {canCreate && !schemaMissing && !permissionMissing && (
+            <>
+              {["ACCOUNTANT", "MANAGER"].includes(currentProfile.role) && (
+                <button
+                  type="button"
+                  onClick={() => setReconcileOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-3.5 py-2.5 text-xs sm:text-sm font-extrabold text-emerald-900"
+                >
+                  <Banknote className="h-4 w-4 text-emerald-700" />
+                  Đối soát MB Bank
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-slate-800"
+              >
+                <Plus className="h-4 w-4" />
+                Tiếp nhận Đơn mới (Sale)
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -1068,6 +1083,17 @@ NOTIFY pgrst, 'reload schema';`}
           );
         }}
         onClose={() => setSelectedProject(null)}
+      />
+
+      <MbBankReconcileModal
+        open={reconcileOpen}
+        projects={projects}
+        onReconciled={(updated) => {
+          setProjects((prev) =>
+            prev.map((x) => (x.id === updated.id ? updated : x))
+          );
+        }}
+        onClose={() => setReconcileOpen(false)}
       />
     </div>
   );
