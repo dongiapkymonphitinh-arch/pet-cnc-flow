@@ -94,7 +94,7 @@ export async function POST(request: Request) {
           .limit(200),
         auth.supabase
           .from("warehouse_offcuts")
-          .select("id, pet_code, thickness_mm, width_mm, height_mm, qty, rack_location, status")
+          .select("id, pet_code, thickness_mm, width_mm, height_mm, quantity, location_note, status")
           .eq("status", "AVAILABLE")
           .limit(200),
         auth.supabase

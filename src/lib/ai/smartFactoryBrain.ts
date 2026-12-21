@@ -10,8 +10,8 @@ export interface OffcutLite {
   thickness_mm: number;
   width_mm: number;
   height_mm: number;
-  qty: number;
-  rack_location?: string | null;
+  quantity: number;
+  location_note?: string | null;
   status: string;
 }
 
@@ -92,14 +92,14 @@ export function computeMaterialAtp(
         of.status === "AVAILABLE" &&
         of.pet_code.trim().toUpperCase() === d.petCode &&
         of.thickness_mm === d.thicknessMm &&
-        of.qty > 0
+        of.quantity > 0
     );
-    const offcutCount = matchedOffcuts.reduce((s, x) => s + Number(x.qty || 0), 0);
+    const offcutCount = matchedOffcuts.reduce((s, x) => s + Number(x.quantity || 0), 0);
     const offcutAreaM2 = Number(
       matchedOffcuts
         .reduce(
           (s, x) =>
-            s + ((Number(x.width_mm || 0) * Number(x.height_mm || 0)) / 1_000_000) * Number(x.qty || 0),
+            s + ((Number(x.width_mm || 0) * Number(x.height_mm || 0)) / 1_000_000) * Number(x.quantity || 0),
           0
         )
         .toFixed(2)
@@ -107,7 +107,7 @@ export function computeMaterialAtp(
     const offcutLocations = Array.from(
       new Set(
         matchedOffcuts
-          .map((x) => (x.rack_location || "").trim())
+          .map((x) => (x.location_note || "").trim())
           .filter(Boolean)
       )
     );

@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowDownUp,
   Boxes,
+  Camera,
   CheckCircle2,
   History,
   MapPin,
@@ -21,6 +22,7 @@ import { OffcutInventoryTab } from "@/components/inventory/OffcutInventoryTab";
 import { MachineMaintenanceTab } from "@/components/inventory/MachineMaintenanceTab";
 import { SuppliesToolsTab } from "@/components/inventory/SuppliesToolsTab";
 import { WarehouseFloorMap } from "@/components/inventory/WarehouseFloorMap";
+import { AiInvoiceStockInModal } from "@/components/inventory/AiInvoiceStockInModal";
 import { RACK_PICKER_OPTIONS } from "@/lib/inventory/warehouseMapData";
 import { Modal } from "@/components/ui/Modal";
 import { TableSkeleton } from "@/components/ui/Skeleton";
@@ -50,6 +52,7 @@ export default function InventoryPage() {
   const [locRack, setLocRack] = useState("");
   const [locBatch, setLocBatch] = useState("");
   const [locSaving, setLocSaving] = useState(false);
+  const [aiInvoiceOpen, setAiInvoiceOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [mode, setMode] = useState<"IMPORT" | "MANUAL_ADJUST">("IMPORT");
   const [petCode, setPetCode] = useState("");
@@ -233,14 +236,24 @@ export default function InventoryPage() {
         </div>
 
         {canModify && (
-          <button
-            type="button"
-            onClick={openImportNew}
-            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-slate-800 transition-colors"
-          >
-            <Plus className="h-4 w-4" />
-            Nhập kho / Thêm mã PET
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setAiInvoiceOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 px-3.5 py-2.5 text-sm font-extrabold text-indigo-900 shadow-sm transition-colors"
+            >
+              <Camera className="h-4 w-4 text-indigo-600" />
+              AI Nhập kho từ ảnh phiếu
+            </button>
+            <button
+              type="button"
+              onClick={openImportNew}
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-slate-800 transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              Nhập kho / Thêm mã PET
+            </button>
+          </div>
         )}
       </div>
 
@@ -817,6 +830,11 @@ export default function InventoryPage() {
           </div>
         )}
       </Modal>
+
+      <AiInvoiceStockInModal
+        open={aiInvoiceOpen}
+        onClose={() => setAiInvoiceOpen(false)}
+      />
     </div>
   );
 }

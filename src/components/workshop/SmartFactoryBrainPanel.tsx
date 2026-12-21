@@ -31,7 +31,7 @@ export function SmartFactoryBrainPanel() {
     let active = true;
     supabase
       .from("warehouse_offcuts")
-      .select("id, pet_code, thickness_mm, width_mm, height_mm, qty, rack_location, status")
+      .select("id, pet_code, thickness_mm, width_mm, height_mm, quantity, location_note, status")
       .eq("status", "AVAILABLE")
       .limit(200)
       .then(({ data, error }) => {

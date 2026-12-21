@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Cpu,
   FileCode2,
+  Grid2x2,
   Info,
   Save,
   Search,
@@ -22,6 +23,7 @@ import {
   analyzeCvnDxf,
   type DxfAnalysisResult,
 } from "@/lib/dxf/dxfAnalyzer";
+import { AutoNesting2DTab } from "@/components/dxf/AutoNesting2DTab";
 import {
   computeRealFactoryCncCost,
   CVN_ACCESSORY_CATALOG,
@@ -31,7 +33,7 @@ import {
 } from "@/lib/qs/cvnPriceBenchmarks";
 import { formatVnd, type FactoryCostSettings } from "@/lib/types";
 
-type ToolTab = "DXF" | "COST_SETTINGS" | "PRICE_LOOKUP";
+type ToolTab = "DXF" | "NESTING_2D" | "COST_SETTINGS" | "PRICE_LOOKUP";
 
 export default function DxfAndCostToolsPage() {
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
@@ -250,6 +252,19 @@ export default function DxfAndCostToolsPage() {
           Đọc & Bắt lỗi File .DXF (Amor)
         </button>
 
+        <button
+          type="button"
+          onClick={() => setTab("NESTING_2D")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-colors ${
+            tab === "NESTING_2D"
+              ? "bg-slate-900 text-white"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
+          }`}
+        >
+          <Grid2x2 className="h-4 w-4 text-amber-400" />
+          Xếp Tấm 2D (1220×2440) & Phôi dư
+        </button>
+
         {canSeeCostSettings && (
           <button
             type="button"
@@ -280,6 +295,9 @@ export default function DxfAndCostToolsPage() {
           </button>
         )}
       </div>
+
+      {/* TAB 1B: 2D AUTO-NESTING 1220x2440 */}
+      {tab === "NESTING_2D" && <AutoNesting2DTab />}
 
       {/* TAB 1: DXF PREFLIGHT CHECKER */}
       {tab === "DXF" && (
