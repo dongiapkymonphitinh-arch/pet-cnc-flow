@@ -17,6 +17,7 @@ import {
   MapPin,
   Monitor,
   MoreHorizontal,
+  QrCode,
   RefreshCw,
   Search,
   Sparkles,
@@ -26,6 +27,7 @@ import {
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { PushNotificationToggle } from "@/components/notifications/PushNotificationToggle";
+import { QrScannerModal } from "@/components/layout/QrScannerModal";
 import { ROLE_LABELS, type UserRole } from "@/lib/types";
 
 interface NavItem {
@@ -154,6 +156,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [loggingOut, setLoggingOut] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState("");
 
   // Ctrl+K / Cmd+K Global Quick Search Shortcut
@@ -421,6 +424,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Universal QR Scanner Trigger */}
+            <button
+              type="button"
+              onClick={() => setQrOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/80 hover:bg-indigo-100 px-2.5 py-1.5 text-xs font-extrabold text-indigo-800"
+              title="Quét QR kiện hàng LSX, Đơn DH, Máy công cụ hoặc Kệ CAD"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Quét QR</span>
+            </button>
+
             {/* Global Spotlight Search Trigger (Ctrl+K) */}
             <button
               type="button"
@@ -753,6 +767,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         )}
       </nav>
+
+      <QrScannerModal open={qrOpen} onClose={() => setQrOpen(false)} />
     </div>
   );
 }

@@ -7,6 +7,8 @@ import {
   Boxes,
   Camera,
   CheckCircle2,
+  Download,
+  FileSpreadsheet,
   History,
   MapPin,
   Plus,
@@ -23,6 +25,7 @@ import { MachineMaintenanceTab } from "@/components/inventory/MachineMaintenance
 import { SuppliesToolsTab } from "@/components/inventory/SuppliesToolsTab";
 import { WarehouseFloorMap } from "@/components/inventory/WarehouseFloorMap";
 import { AiInvoiceStockInModal } from "@/components/inventory/AiInvoiceStockInModal";
+import { BulkExcelImportModal } from "@/components/inventory/BulkExcelImportModal";
 import { RACK_PICKER_OPTIONS } from "@/lib/inventory/warehouseMapData";
 import { Modal } from "@/components/ui/Modal";
 import { TableSkeleton } from "@/components/ui/Skeleton";
@@ -53,6 +56,7 @@ export default function InventoryPage() {
   const [locBatch, setLocBatch] = useState("");
   const [locSaving, setLocSaving] = useState(false);
   const [aiInvoiceOpen, setAiInvoiceOpen] = useState(false);
+  const [bulkExcelOpen, setBulkExcelOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [mode, setMode] = useState<"IMPORT" | "MANUAL_ADJUST">("IMPORT");
   const [petCode, setPetCode] = useState("");
@@ -222,6 +226,49 @@ export default function InventoryPage() {
     }
   };
 
+  const handleExportStocktakeCsv = () => {
+    if (inventory.length === 0) {
+      showToast({ type: "warning", title: "Chưa có dữ liệu tồn kho để xuất." });
+      return;
+    }
+    const headers = [
+      "Mã PET",
+      "Tên màu",
+      "Độ dày (mm)",
+      "Tồn kho (tấm)",
+      "Quy đổi (m2)",
+      "Mức tối thiểu",
+      "Vị trí kệ CAD",
+      "Mã Lô",
+    ];
+    const rows = inventory.map((i) => [
+      i.pet_code,
+      i.color_name || "",
+      String(i.thickness_mm),
+      String(i.stock_sheets),
+      (i.stock_sheets * 2.9768).toFixed(2),
+      String(i.min_stock_sheets),
+      i.rack_location || "",
+      i.batch_lot || "",
+    ]);
+    const csv =
+      "\uFEFF" +
+      [headers, ...rows]
+        .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
+        .join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `CVN_KiemKe_TonKho_PET_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast({
+      type: "success",
+      title: `Đã xuất file Excel kiểm kê (${inventory.length} mã PET)`,
+    });
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -237,21 +284,39 @@ export default function InventoryPage() {
 
         {canModify && (
           <div className="flex flex-wrap items-center gap-2">
+            {inventory.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportStocktakeCsv}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-2.5 text-xs sm:text-sm font-bold text-slate-700"
+              >
+                <Download className="h-4 w-4 text-slate-600" />
+                Xuất Excel
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setBulkExcelOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-3 py-2.5 text-xs sm:text-sm font-extrabold text-emerald-900 shadow-sm transition-colors"
+            >
+              <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
+              Dán Excel / CSV
+            </button>
             <button
               type="button"
               onClick={() => setAiInvoiceOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 px-3.5 py-2.5 text-sm font-extrabold text-indigo-900 shadow-sm transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 px-3 py-2.5 text-xs sm:text-sm font-extrabold text-indigo-900 shadow-sm transition-colors"
             >
               <Camera className="h-4 w-4 text-indigo-600" />
-              AI Nhập kho từ ảnh phiếu
+              AI Ảnh phiếu
             </button>
             <button
               type="button"
               onClick={openImportNew}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-slate-800 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-slate-800 transition-colors"
             >
               <Plus className="h-4 w-4" />
-              Nhập kho / Thêm mã PET
+              Thêm 1 mã
             </button>
           </div>
         )}
@@ -374,7 +439,50 @@ export default function InventoryPage() {
               {inventory.map((item) => {
                 const isLow = item.stock_sheets <= item.min_stock_sheets;
                 const fc = forecastMap[item.id];
-                return (
+                const handleExportStocktakeCsv = () => {
+    if (inventory.length === 0) {
+      showToast({ type: "warning", title: "Chưa có dữ liệu tồn kho để xuất." });
+      return;
+    }
+    const headers = [
+      "Mã PET",
+      "Tên màu",
+      "Độ dày (mm)",
+      "Tồn kho (tấm)",
+      "Quy đổi (m2)",
+      "Mức tối thiểu",
+      "Vị trí kệ CAD",
+      "Mã Lô",
+    ];
+    const rows = inventory.map((i) => [
+      i.pet_code,
+      i.color_name || "",
+      String(i.thickness_mm),
+      String(i.stock_sheets),
+      (i.stock_sheets * 2.9768).toFixed(2),
+      String(i.min_stock_sheets),
+      i.rack_location || "",
+      i.batch_lot || "",
+    ]);
+    const csv =
+      "\uFEFF" +
+      [headers, ...rows]
+        .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
+        .join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `CVN_KiemKe_TonKho_PET_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast({
+      type: "success",
+      title: `Đã xuất file Excel kiểm kê (${inventory.length} mã PET)`,
+    });
+  };
+
+  return (
                   <tr
                     key={item.id}
                     className={isLow ? "bg-rose-50/50" : "hover:bg-slate-50"}
@@ -834,6 +942,11 @@ export default function InventoryPage() {
       <AiInvoiceStockInModal
         open={aiInvoiceOpen}
         onClose={() => setAiInvoiceOpen(false)}
+      />
+
+      <BulkExcelImportModal
+        open={bulkExcelOpen}
+        onClose={() => setBulkExcelOpen(false)}
       />
     </div>
   );

@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Copy,
   Factory,
+  FileCheck2,
   Link2,
   Plus,
   Ruler,
@@ -27,6 +28,7 @@ import {
   PIPELINE_GATES,
 } from "@/lib/pipeline/pipelineEngine";
 import { OrderStatusBadge } from "@/components/orders/OrderStatusBadge";
+import { AcceptanceDocumentModal } from "@/components/pipeline/AcceptanceDocumentModal";
 import { Modal } from "@/components/ui/Modal";
 import {
   formatDateTimeVN,
@@ -66,6 +68,7 @@ export function PipelineDetailModal({
   const canCreateOrder = ["MANAGER", "QS"].includes(currentProfile.role);
 
   const [busy, setBusy] = useState(false);
+  const [docModalOpen, setDocModalOpen] = useState(false);
 
   // Gate 4: 1-Click Create Production Order from Pipeline
   const [showQuickOrderForm, setShowQuickOrderForm] = useState(false);
@@ -441,13 +444,24 @@ export function PipelineDetailModal({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => void handleCopyCustomerTrackLink()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1.5 text-[11px] font-extrabold text-indigo-800 transition-colors"
-              title="Copy link theo dõi tiến độ & VietQR gửi Zalo khách hàng"
+              onClick={() => setDocModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-800 transition-colors"
+              title="Mở Biên bản Giao nhận / Nghiệm thu & Ký tay cảm ứng"
             >
-              <Link2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Link Khách</span>
+              <FileCheck2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Biên bản & Ký tay</span>
             </button>
+            {!hideMoney && (
+              <button
+                type="button"
+                onClick={() => void handleCopyCustomerTrackLink()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1.5 text-[11px] font-extrabold text-indigo-800 transition-colors"
+                title="Copy link theo dõi tiến độ & VietQR gửi Zalo khách hàng"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Link Khách</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -1433,6 +1447,49 @@ export function PipelineDetailModal({
           </div>
         </div>
       </div>
+
+      <AcceptanceDocumentModal
+        open={docModalOpen}
+        project={project}
+        docType={
+          project.current_gate === "SHIPPED_TO_SITE" ||
+          project.current_gate === "INSTALLED_ACCEPTED" ||
+          project.current_gate === "AR_COLLECTION" ||
+          project.current_gate === "CLOSED_PAID"
+            ? "ACCEPTANCE"
+            : "DELIVERY"
+        }
+        existingSignatureUrl={
+          (project.survey_data as Record<string, unknown> | undefined)
+            ?.acceptanceSignatureUrl as string | undefined
+        }
+        signerNameDefault={
+          ((project.survey_data as Record<string, unknown> | undefined)
+            ?.acceptanceSignerName as string | undefined) || project.customer_name
+        }
+        onSaveSignature={
+          !isReadOnly
+            ? async (signatureDataUrl, signerName) => {
+                const nextSurveyData = {
+                  ...(project.survey_data ?? {}),
+                  acceptanceSignatureUrl: signatureDataUrl,
+                  acceptanceSignerName: signerName,
+                  acceptanceSignedAt: new Date().toISOString(),
+                };
+                await updateProjectRow(
+                  { survey_data: nextSurveyData },
+                  `Khách hàng ${signerName} đã ký tay điện tử Biên bản Nghiệm thu`,
+                  "Đã lưu chữ ký điện tử vào hồ sơ",
+                  project.current_gate,
+                  ["ACCOUNTANT", "MANAGER"],
+                  `✍️ Đã ký Biên bản Nghiệm thu: ${project.project_code}`,
+                  `${signerName} vừa ký xác nhận biên bản công trình ${project.project_name}.`
+                );
+              }
+            : undefined
+        }
+        onClose={() => setDocModalOpen(false)}
+      />
     </Modal>
   );
 }

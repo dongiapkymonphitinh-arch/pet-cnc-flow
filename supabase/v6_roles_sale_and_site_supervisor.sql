@@ -115,16 +115,12 @@ BEGIN
   END IF;
 END $$;
 
-NOTIFY pgrst, 'reload schema';
+-- 5. Kích hoạt hồ sơ (profiles) cho 2 tài khoản vừa tạo sẵn trên Supabase Auth
+INSERT INTO public.profiles (id, full_name, role, is_active)
+VALUES
+  ('23487429-8e4d-4e51-b90d-effaab70b3c8', 'Nhân Viên Kinh Doanh (Sale)', 'SALE', true),
+  ('ea18b02a-5ed6-4e3c-8f74-b23de73f54b6', 'Giám Sát Thi Công', 'SITE_SUPERVISOR', true)
+ON CONFLICT (id) DO UPDATE
+SET full_name = EXCLUDED.full_name, role = EXCLUDED.role, is_active = true;
 
--- ============================================================================
--- HƯỚNG DẪN TẠO / GÁN TÀI KHOẢN SALE & GIÁM SÁT THI CÔNG:
--- Bước 1: Vào Supabase -> Authentication -> Users -> Add User (nhập email & mật khẩu).
--- Bước 2: Copy User UID rồi chạy lệnh dưới đây (bỏ dấu --):
---
--- INSERT INTO public.profiles (id, full_name, role, is_active)
--- VALUES
---   ('UUID-CUA-SALE', 'Nguyễn Văn Sale', 'SALE', true),
---   ('UUID-CUA-GIAM-SAT', 'Trần Giám Sát Thi Công', 'SITE_SUPERVISOR', true)
--- ON CONFLICT (id) DO UPDATE SET full_name = EXCLUDED.full_name, role = EXCLUDED.role, is_active = true;
--- ============================================================================
+NOTIFY pgrst, 'reload schema';

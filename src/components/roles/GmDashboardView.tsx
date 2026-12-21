@@ -37,6 +37,10 @@ import { useToast } from "@/components/providers/ToastProvider";
 import { exportAiDatasetCsv, exportAiDatasetJson } from "@/lib/misaColumns";
 import { calcProjectFinancials } from "@/lib/qs/calculations";
 import { PIPELINE_GATES } from "@/lib/pipeline/pipelineEngine";
+import {
+  computeJobPnlRows,
+  type SupplyLogCostLite,
+} from "@/lib/ai/jobCostingEngine";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
 import { SmartFactoryBrainPanel } from "@/components/workshop/SmartFactoryBrainPanel";
 import { KpiGridSkeleton } from "@/components/ui/Skeleton";
@@ -96,23 +100,39 @@ export function GmDashboardView() {
   const [period, setPeriod] = useState<PeriodFilter>("MONTH");
   const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
   const [pipelines, setPipelines] = useState<ProjectPipeline[]>([]);
+  const [supplyLogs, setSupplyLogs] = useState<SupplyLogCostLite[]>([]);
 
   useEffect(() => {
     let active = true;
-    supabase
-      .from("project_pipelines")
-      .select("*")
-      .order("updated_at", { ascending: false })
-      .limit(200)
-      .then(({ data, error }) => {
-        if (active && !error && data) {
-          setPipelines(data as ProjectPipeline[]);
-        }
-      });
+    Promise.all([
+      supabase
+        .from("project_pipelines")
+        .select("*")
+        .order("updated_at", { ascending: false })
+        .limit(200),
+      supabase
+        .from("tool_supply_logs")
+        .select("project_name, qty, action, item_name")
+        .eq("action", "USE_CONSUMABLE")
+        .limit(400),
+    ]).then(([pRes, sRes]) => {
+      if (!active) return;
+      if (!pRes.error && pRes.data) {
+        setPipelines(pRes.data as ProjectPipeline[]);
+      }
+      if (!sRes.error && sRes.data) {
+        setSupplyLogs(sRes.data as SupplyLogCostLite[]);
+      }
+    });
     return () => {
       active = false;
     };
   }, [supabase]);
+
+  const jobPnl = useMemo(
+    () => computeJobPnlRows(pipelines, orders, supplyLogs),
+    [pipelines, orders, supplyLogs]
+  );
 
   const pipelineCashflow = useMemo(() => {
     let totalContract = 0;
@@ -448,6 +468,107 @@ export function GmDashboardView() {
                 </strong>
               </span>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Real Job Costing P&L per Project */}
+      {jobPnl.rows.length > 0 && (
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-700">
+                📊 Phân tích Lãi / Lỗ Thật Từng Công Trình (Job Costing P&L)
+              </div>
+              <h2 className="text-base font-extrabold text-slate-900 mt-1">
+                Biên lợi nhuận gộp bình quân:{" "}
+                <span
+                  className={
+                    jobPnl.avgMarginPct >= 40
+                      ? "text-emerald-700"
+                      : jobPnl.avgMarginPct >= 25
+                      ? "text-amber-700"
+                      : "text-rose-700"
+                  }
+                >
+                  {jobPnl.avgMarginPct}%
+                </span>{" "}
+                ({formatVnd(jobPnl.totalGrossProfitVnd)})
+              </h2>
+            </div>
+            {jobPnl.atRiskCount > 0 && (
+              <span className="rounded-full bg-rose-50 border border-rose-200 px-3 py-1 text-xs font-extrabold text-rose-700">
+                ⚠ {jobPnl.atRiskCount} công trình biên lãi &lt;25% cần soi ngay
+              </span>
+            )}
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-left text-[11px] font-extrabold uppercase text-slate-500">
+                  <th className="py-2 pr-3">Công trình</th>
+                  <th className="py-2 px-2 text-right">Doanh thu (trước VAT)</th>
+                  <th className="py-2 px-2 text-right">Tấm PET + CNC</th>
+                  <th className="py-2 px-2 text-right">Hỏng/Lỗi</th>
+                  <th className="py-2 px-2 text-right">VT phụ</th>
+                  <th className="py-2 px-2 text-right">Lãi gộp thật</th>
+                  <th className="py-2 pl-2 text-right">Biên lãi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {jobPnl.rows.slice(0, 10).map((r) => (
+                  <tr key={r.projectId} className="hover:bg-slate-50/70">
+                    <td className="py-2.5 pr-3">
+                      <div className="font-extrabold text-slate-900">
+                        <span className="font-mono text-indigo-700 mr-1.5">
+                          {r.projectCode}
+                        </span>
+                        {r.projectName}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {r.customerName} • {r.actualSheetsUsed} tấm
+                        {r.linkedOrdersCount === 0 ? " (ước tính)" : ` (${r.linkedOrdersCount} LSX)`}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-bold tabular-nums">
+                      {formatVnd(r.revenueBeforeVat)}
+                    </td>
+                    <td className="py-2.5 px-2 text-right text-slate-700 tabular-nums">
+                      {formatVnd(r.materialAndCncCostVnd)}
+                    </td>
+                    <td className="py-2.5 px-2 text-right tabular-nums">
+                      {r.defectSheets > 0 ? (
+                        <span className="font-bold text-rose-600">
+                          {r.defectSheets}t ({formatVnd(r.defectLossVnd)})
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">0</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-2 text-right text-slate-600 tabular-nums">
+                      {r.suppliesCostVnd > 0 ? formatVnd(r.suppliesCostVnd) : "—"}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-black tabular-nums text-slate-900">
+                      {formatVnd(r.estimatedGrossProfitVnd)}
+                    </td>
+                    <td className="py-2.5 pl-2 text-right">
+                      <span
+                        className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-black tabular-nums ${
+                          r.health === "HEALTHY"
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : r.health === "WATCH"
+                            ? "bg-amber-50 text-amber-800 border border-amber-200"
+                            : "bg-rose-600 text-white"
+                        }`}
+                      >
+                        {r.grossMarginPct}%
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
