@@ -9,8 +9,23 @@ import {
   detectSlaBreaches,
 } from "@/lib/ai/factoryAnalytics";
 import { callGemini, isGeminiConfigured } from "@/lib/ai/gemini";
+import { detectPipelineBottlenecks } from "@/lib/pipeline/pipelineEngine";
 import { sendPushToRoles } from "@/lib/push/serverPush";
-import type { ProductionOrder, Profile, WarehouseInventory } from "@/lib/types";
+import {
+  getTodayDateVN,
+  type ProductionOrder,
+  type Profile,
+  type ProjectPipeline,
+  type WarehouseInventory,
+} from "@/lib/types";
+
+interface BorrowedToolAlert {
+  item_code: string;
+  item_name: string;
+  borrowed_by_name: string | null;
+  borrowed_project: string | null;
+  expected_return_date: string | null;
+}
 
 function getServiceSupabase() {
   const url = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? "").trim();
@@ -59,7 +74,9 @@ async function runAutomation(
   orders: ProductionOrder[],
   inventory: WarehouseInventory[],
   profiles: Profile[],
-  mode: string
+  mode: string,
+  pipelines: ProjectPipeline[] = [],
+  overdueTools: BorrowedToolAlert[] = []
 ) {
   const profileMap: Record<string, Profile> = {};
   for (const p of profiles) profileMap[p.id] = p;
@@ -97,23 +114,38 @@ async function runAutomation(
     };
   }
 
-  // Default: SLA Watchdog + Critical Inventory Alert
+  // Default: SLA Watchdog + Critical Inventory Alert + Pipeline AR/Deposit + Overdue Tools
   const breaches = detectSlaBreaches(orders);
   const criticalStock = computeInventoryForecast(orders, inventory).filter(
     (f) => f.riskLevel === "CRITICAL"
   );
+  const pipelineAlerts = detectPipelineBottlenecks(pipelines, orders);
 
-  if (breaches.length === 0 && criticalStock.length === 0) {
+  if (
+    breaches.length === 0 &&
+    criticalStock.length === 0 &&
+    pipelineAlerts.length === 0 &&
+    overdueTools.length === 0
+  ) {
     return {
       mode: "sla-watchdog",
       breachesCount: 0,
       criticalStockCount: 0,
+      pipelineAlertsCount: 0,
+      overdueToolsCount: 0,
       telegramSent: false,
-      message: "Không có đơn nghẽn SLA hay mã PET tồn kho nguy hiểm.",
+      message:
+        "Không có đơn nghẽn SLA, công nợ quá hạn, dụng cụ quá hạn hay mã PET tồn kho nguy hiểm.",
     };
   }
 
   const lines: string[] = ["🚨 CẢNH BÁO TỰ ĐỘNG CVN FLOW"];
+  if (pipelineAlerts.length > 0) {
+    lines.push(`\n💰 RADAR CÔNG NỢ & ĐƯỜNG ỐNG 8 CỔNG (${pipelineAlerts.length} việc kẹt):`);
+    for (const p of pipelineAlerts.slice(0, 6)) {
+      lines.push(`• ${p.projectCode} (${p.ownerLabel}): ${p.title}`);
+    }
+  }
   if (breaches.length > 0) {
     lines.push(`\n⏱ Đang có ${breaches.length} điểm nghẽn / hạn giao gấp:`);
     for (const b of breaches.slice(0, 8)) {
@@ -128,6 +160,14 @@ async function runAutomation(
       );
     }
   }
+  if (overdueTools.length > 0) {
+    lines.push(`\n🔧 Máy công cụ mượn QUÁ HẠN chưa trả (${overdueTools.length}):`);
+    for (const t of overdueTools.slice(0, 6)) {
+      lines.push(
+        `• ${t.item_code} ${t.item_name} — ${t.borrowed_by_name || "Chưa rõ người mượn"} (CT: ${t.borrowed_project || "—"}, hẹn trả: ${t.expected_return_date || "Quá hạn"})`
+      );
+    }
+  }
 
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "").trim();
   if (appUrl) {
@@ -138,13 +178,25 @@ async function runAutomation(
 
   let pushSent = 0;
   try {
+    const pushTitleParts: string[] = [];
+    if (pipelineAlerts.length > 0) pushTitleParts.push(`${pipelineAlerts.length} công nợ/pipeline`);
+    if (breaches.length > 0) pushTitleParts.push(`${breaches.length} đơn chậm`);
+    if (criticalStock.length > 0) pushTitleParts.push(`${criticalStock.length} PET thấp`);
+    if (overdueTools.length > 0) pushTitleParts.push(`${overdueTools.length} máy quá hạn`);
+
+    const pushBody = pipelineAlerts[0]
+      ? `${pipelineAlerts[0].projectCode}: ${pipelineAlerts[0].title}`
+      : breaches[0]
+      ? `${breaches[0].orderCode} (${breaches[0].targetRole}): ${breaches[0].message}`
+      : overdueTools[0]
+      ? `Máy quá hạn: ${overdueTools[0].item_name} (${overdueTools[0].borrowed_by_name || "—"})`
+      : `Có ${criticalStock.length} mã PET tồn kho dưới mức tối thiểu.`;
+
     const pushResult = await sendPushToRoles({
       roles: ["MANAGER", "QS", "ACCOUNTANT", "WAREHOUSE", "CNC", "GM"],
-      title: `Cảnh báo xưởng: ${breaches.length} đơn chậm / ${criticalStock.length} mã PET thấp`,
-      body: breaches[0]
-        ? `${breaches[0].orderCode} (${breaches[0].targetRole}): ${breaches[0].message}`
-        : `Có ${criticalStock.length} mã PET tồn kho dưới mức tối thiểu.`,
-      url: "/ai-assistant",
+      title: `Cảnh báo CVN: ${pushTitleParts.join(" / ")}`,
+      body: pushBody,
+      url: pipelineAlerts.length > 0 ? "/pipeline" : "/ai-assistant",
       tag: "sla-watchdog-daily",
     });
     pushSent = pushResult.sent;
@@ -156,6 +208,8 @@ async function runAutomation(
     mode: "sla-watchdog",
     breachesCount: breaches.length,
     criticalStockCount: criticalStock.length,
+    pipelineAlertsCount: pipelineAlerts.length,
+    overdueToolsCount: overdueTools.length,
     telegramSent,
     pushSent,
     breaches: breaches.slice(0, 10),
@@ -190,15 +244,29 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const mode = searchParams.get("mode") === "weekly-report" ? "weekly-report" : "sla-watchdog";
 
-    const [ordersRes, invRes, profilesRes] = await Promise.all([
-      serviceSupabase
-        .from("production_orders")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(500),
-      serviceSupabase.from("warehouse_inventory").select("*"),
-      serviceSupabase.from("profiles").select("*"),
-    ]);
+    const todayVN = getTodayDateVN();
+    const [ordersRes, invRes, profilesRes, pipelinesRes, toolsRes] =
+      await Promise.all([
+        serviceSupabase
+          .from("production_orders")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(500),
+        serviceSupabase.from("warehouse_inventory").select("*"),
+        serviceSupabase.from("profiles").select("*"),
+        serviceSupabase
+          .from("project_pipelines")
+          .select("*")
+          .neq("current_gate", "CLOSED_PAID")
+          .limit(300),
+        serviceSupabase
+          .from("workshop_supplies_tools")
+          .select(
+            "item_code, item_name, borrowed_by_name, borrowed_project, expected_return_date"
+          )
+          .eq("status", "BORROWED")
+          .lt("expected_return_date", todayVN),
+      ]);
 
     if (ordersRes.error || invRes.error || profilesRes.error) {
       throw new Error(
@@ -213,7 +281,9 @@ export async function GET(request: Request) {
       (ordersRes.data ?? []) as ProductionOrder[],
       (invRes.data ?? []) as WarehouseInventory[],
       (profilesRes.data ?? []) as Profile[],
-      mode
+      mode,
+      pipelinesRes.error ? [] : ((pipelinesRes.data ?? []) as ProjectPipeline[]),
+      toolsRes.error ? [] : ((toolsRes.data ?? []) as BorrowedToolAlert[])
     );
 
     return NextResponse.json({ ok: true, ...result });
@@ -235,15 +305,29 @@ export async function POST(request: Request) {
     const { searchParams } = new URL(request.url);
     const mode = searchParams.get("mode") === "weekly-report" ? "weekly-report" : "sla-watchdog";
 
-    const [ordersRes, invRes, profilesRes] = await Promise.all([
-      auth.supabase
-        .from("production_orders")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(500),
-      auth.supabase.from("warehouse_inventory").select("*"),
-      auth.supabase.from("profiles").select("*"),
-    ]);
+    const todayVN = getTodayDateVN();
+    const [ordersRes, invRes, profilesRes, pipelinesRes, toolsRes] =
+      await Promise.all([
+        auth.supabase
+          .from("production_orders")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(500),
+        auth.supabase.from("warehouse_inventory").select("*"),
+        auth.supabase.from("profiles").select("*"),
+        auth.supabase
+          .from("project_pipelines")
+          .select("*")
+          .neq("current_gate", "CLOSED_PAID")
+          .limit(300),
+        auth.supabase
+          .from("workshop_supplies_tools")
+          .select(
+            "item_code, item_name, borrowed_by_name, borrowed_project, expected_return_date"
+          )
+          .eq("status", "BORROWED")
+          .lt("expected_return_date", todayVN),
+      ]);
 
     if (ordersRes.error || invRes.error || profilesRes.error) {
       throw new Error("Không thể tải dữ liệu xưởng để quét SLA.");
@@ -253,7 +337,9 @@ export async function POST(request: Request) {
       (ordersRes.data ?? []) as ProductionOrder[],
       (invRes.data ?? []) as WarehouseInventory[],
       (profilesRes.data ?? []) as Profile[],
-      mode
+      mode,
+      pipelinesRes.error ? [] : ((pipelinesRes.data ?? []) as ProjectPipeline[]),
+      toolsRes.error ? [] : ((toolsRes.data ?? []) as BorrowedToolAlert[])
     );
 
     return NextResponse.json({ ok: true, ...result });

@@ -44,6 +44,7 @@ export async function middleware(request: NextRequest) {
   }
 
   const isAuthRoute = pathname === "/login";
+  const isPublicTrackRoute = pathname.startsWith("/track/");
   const isApiRoute = pathname.startsWith("/api/");
   const isPwaAsset =
     pathname === "/sw.js" ||
@@ -59,7 +60,13 @@ export async function middleware(request: NextRequest) {
         c.value.length > 10
     );
 
-  if (!hasSupabaseSession && !isAuthRoute && !isApiRoute && !isPwaAsset) {
+  if (
+    !hasSupabaseSession &&
+    !isAuthRoute &&
+    !isPublicTrackRoute &&
+    !isApiRoute &&
+    !isPwaAsset
+  ) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", pathname);
     return NextResponse.redirect(loginUrl);

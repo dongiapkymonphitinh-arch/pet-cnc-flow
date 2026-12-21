@@ -17,6 +17,7 @@ import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { notifyTelegram } from "@/lib/telegram";
 import { AuditTrailModal } from "@/components/orders/AuditTrailModal";
+import { RackSpotlightModal } from "@/components/inventory/RackSpotlightModal";
 import { OverdueBadge } from "@/components/orders/OrderStatusBadge";
 import { PushNotificationToggle } from "@/components/notifications/PushNotificationToggle";
 import { OrderCardSkeleton } from "@/components/ui/Skeleton";
@@ -35,6 +36,12 @@ export function WarehouseMobileView() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [auditOrder, setAuditOrder] = useState<ProductionOrder | null>(null);
+  const [spotlightTarget, setSpotlightTarget] = useState<{
+    rackLocation: string;
+    petCode: string;
+    thicknessMm: number;
+    batchLot: string;
+  } | null>(null);
 
   const previewsRef = useRef<Record<string, string>>({});
   previewsRef.current = photoPreviews;
@@ -252,10 +259,21 @@ export function WarehouseMobileView() {
                     {(rackLocation || batchLot) && (
                       <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                         {rackLocation && (
-                          <span className="inline-flex items-center gap-1 rounded-lg bg-amber-400/20 border border-amber-400/40 px-2 py-0.5 text-[11px] font-extrabold text-amber-200">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSpotlightTarget({
+                                rackLocation,
+                                petCode: order.pet_code,
+                                thicknessMm: order.thickness_mm,
+                                batchLot,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-amber-400/25 hover:bg-amber-400/40 border border-amber-400/60 px-2.5 py-1 text-[11px] font-extrabold text-amber-200 transition-colors"
+                          >
                             <MapPin className="h-3 w-3 shrink-0" />
-                            {rackLocation}
-                          </span>
+                            {rackLocation} • Xem Sơ đồ CAD
+                          </button>
                         )}
                         {batchLot && (
                           <span className="inline-flex items-center rounded-lg bg-white/10 px-2 py-0.5 text-[11px] font-mono font-bold text-slate-200">
@@ -438,6 +456,15 @@ export function WarehouseMobileView() {
       <AuditTrailModal
         order={auditOrder}
         onClose={() => setAuditOrder(null)}
+      />
+
+      <RackSpotlightModal
+        open={Boolean(spotlightTarget)}
+        rackLocation={spotlightTarget?.rackLocation ?? ""}
+        petCode={spotlightTarget?.petCode ?? ""}
+        thicknessMm={spotlightTarget?.thicknessMm ?? 9}
+        batchLot={spotlightTarget?.batchLot ?? ""}
+        onClose={() => setSpotlightTarget(null)}
       />
     </div>
   );

@@ -73,6 +73,80 @@ export default function PipelinePage() {
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
+  // AI Zalo Message Parser for Gate 1
+  const [zaloRawText, setZaloRawText] = useState("");
+  const [parsingZalo, setParsingZalo] = useState(false);
+  const [aiMissingHints, setAiMissingHints] = useState<string[]>([]);
+
+  const handleParseZalo = async () => {
+    const raw = zaloRawText.trim();
+    if (raw.length < 8) {
+      showToast({
+        type: "warning",
+        title: "Hãy dán nội dung tin nhắn Zalo khách gửi (ít nhất 8 ký tự)",
+      });
+      return;
+    }
+    setParsingZalo(true);
+    try {
+      const res = await fetch("/api/ai/parse-pipeline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rawText: raw }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        engineLabel?: string;
+        data?: {
+          projectName?: string;
+          customerName?: string;
+          customerPhone?: string;
+          siteAddress?: string;
+          petCodeHint?: string;
+          thicknessMm?: number;
+          areaM2?: number;
+          valueBeforeVat?: number;
+          targetDate?: string;
+          itemSummary?: string;
+          missingHints?: string[];
+        };
+        error?: string;
+      };
+      if (!res.ok || !json.ok || !json.data) {
+        throw new Error(json.error || "AI không tách được tin nhắn.");
+      }
+
+      const d = json.data;
+      if (d.projectName) setProjectName(d.projectName);
+      if (d.customerName) setCustomerName(d.customerName);
+      if (d.customerPhone) setCustomerPhone(d.customerPhone);
+      if (d.siteAddress) setSiteAddress(d.siteAddress);
+      if (d.petCodeHint) setPetCodeHint(d.petCodeHint);
+      if (d.thicknessMm) setThicknessMm(d.thicknessMm);
+      if (d.areaM2 && d.areaM2 > 0) setAreaM2(d.areaM2);
+      if (d.valueBeforeVat && d.valueBeforeVat > 0) {
+        setValueBeforeVat(d.valueBeforeVat);
+      }
+      if (d.targetDate) setTargetDate(d.targetDate);
+      if (d.itemSummary) setItemSummary(d.itemSummary);
+      setAiMissingHints(d.missingHints ?? []);
+
+      showToast({
+        type: "success",
+        title: `AI đã điền tự động form Cổng 1!`,
+        description: json.engineLabel || "Kiểm tra lại rồi bấm Tạo Đơn.",
+      });
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "AI chưa tách được tin nhắn",
+        description: err instanceof Error ? err.message : "Vui lòng thử lại.",
+      });
+    } finally {
+      setParsingZalo(false);
+    }
+  };
+
   const loadPipelines = useCallback(async () => {
     setLoading(true);
     try {
@@ -581,6 +655,40 @@ export default function PipelinePage() {
             onSubmit={handleCreateDeal}
             className="p-5 space-y-3.5 max-h-[80vh] overflow-y-auto"
           >
+            {/* AI Zalo Quick-Fill Box */}
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+                  Dán tin nhắn Zalo khách gửi → AI tự điền form (0đ)
+                </span>
+                <button
+                  type="button"
+                  disabled={parsingZalo || zaloRawText.trim().length < 8}
+                  onClick={() => void handleParseZalo()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 px-3 py-1.5 text-[11px] font-extrabold text-white disabled:opacity-50"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  {parsingZalo ? "AI đang đọc..." : "AI Bóc tách & Điền form"}
+                </button>
+              </div>
+              <textarea
+                rows={2}
+                value={zaloRawText}
+                onChange={(e) => setZaloRawText(e.target.value)}
+                placeholder="VD: Anh Minh 0909123456 làm vách phòng họp 35m2 ở 120 Nguyễn Huệ Q1, tấm BS010 9mm xẻ rãnh V, báo giá 28tr, cần xong 28/12..."
+                className="w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
+              />
+              {aiMissingHints.length > 0 && (
+                <div className="rounded-lg bg-white/90 border border-indigo-200 px-3 py-2 text-[11px] text-indigo-900 space-y-0.5">
+                  <div className="font-extrabold">AI nhắc Sale hỏi thêm khách:</div>
+                  {aiMissingHints.map((h, i) => (
+                    <div key={i}>• {h}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">

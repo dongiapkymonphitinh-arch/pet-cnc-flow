@@ -8,9 +8,11 @@ import {
   CheckCircle2,
   Copy,
   Factory,
+  Link2,
   Plus,
   Ruler,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Truck,
   X,
@@ -31,8 +33,11 @@ import {
   formatDateVN,
   formatVnd,
   safeExternalUrl,
+  toVietnamDateString,
+  type AuditLogEntry,
   type PipelineGate,
   type PipelineTimelineEntry,
+  type ProductionOrder,
   type ProjectPipeline,
   type SurveyMeasurementZone,
   type UserRole,
@@ -50,15 +55,44 @@ export function PipelineDetailModal({
   onClose,
 }: PipelineDetailModalProps) {
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
-  const { currentProfile, orders } = useWorkspace();
+  const { currentProfile, orders, inventory, upsertOrderLocal } = useWorkspace();
   const { showToast } = useToast();
 
   const isReadOnly = currentProfile.role === "GM";
   const canConfirmFinance = ["ACCOUNTANT", "MANAGER"].includes(
     currentProfile.role
   );
+  const canCreateOrder = ["MANAGER", "QS"].includes(currentProfile.role);
 
   const [busy, setBusy] = useState(false);
+
+  // Gate 4: 1-Click Create Production Order from Pipeline
+  const [showQuickOrderForm, setShowQuickOrderForm] = useState(false);
+  const [quickOrderCode, setQuickOrderCode] = useState(() => {
+    const base = (project?.project_code ?? "CVN").replace(/^DH-/i, "");
+    const existingCount = (project?.linked_order_codes ?? "")
+      .split(/[\s,;]+/)
+      .filter(Boolean).length;
+    return `LSX-${base}-${existingCount + 1}`;
+  });
+  const [quickPetCode, setQuickPetCode] = useState(
+    () => project?.pet_code_hint?.trim().toUpperCase() || inventory[0]?.pet_code || "BS010"
+  );
+  const [quickThickness, setQuickThickness] = useState<number>(
+    project?.thickness_mm || 9
+  );
+  const [quickSheets, setQuickSheets] = useState<number>(() => {
+    const area = Number(project?.estimated_area_m2 || 0);
+    if (area > 0) return Math.max(1, Math.ceil((area / 2.9768) * 1.15));
+    return 10;
+  });
+  const [quickDueDate, setQuickDueDate] = useState<string>(
+    () =>
+      project?.target_delivery_date ||
+      toVietnamDateString(new Date(Date.now() + 3 * 24 * 3600000))
+  );
+  const [quickCadLink, setQuickCadLink] = useState("");
+  const [creatingOrder, setCreatingOrder] = useState(false);
 
   // Gate 2: Standardized Site Survey
   const [zones, setZones] = useState<SurveyMeasurementZone[]>(() => {
@@ -246,6 +280,118 @@ export function PipelineDetailModal({
     }
   };
 
+  const handleCopyCustomerTrackLink = async () => {
+    const origin =
+      typeof window !== "undefined" ? window.location.origin : "";
+    const url = `${origin}/track/${encodeURIComponent(project.project_code)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast({
+        type: "success",
+        title: "Đã copy link theo dõi cho Khách hàng!",
+        description: `Gửi link ${url} qua Zalo để khách xem tiến độ & mã VietQR.`,
+      });
+    } catch {
+      showToast({
+        type: "info",
+        title: "Link theo dõi khách hàng",
+        description: url,
+      });
+    }
+  };
+
+  const matchedQuickStock = inventory.find(
+    (i) =>
+      i.pet_code.toUpperCase() === quickPetCode.trim().toUpperCase() &&
+      i.thickness_mm === quickThickness
+  );
+
+  const handleCreateOrderFromPipeline = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const normCode = quickOrderCode.trim().toUpperCase();
+    const normPet = quickPetCode.trim().toUpperCase();
+    if (!normCode || !normPet || quickSheets <= 0) {
+      showToast({
+        type: "warning",
+        title: "Nhập đủ mã lệnh, mã PET và số tấm > 0",
+      });
+      return;
+    }
+
+    setCreatingOrder(true);
+    try {
+      const initialLog: AuditLogEntry = {
+        actor_id: currentProfile.id,
+        actor_name: currentProfile.full_name,
+        actor_role: currentProfile.role,
+        action: "CREATE_ORDER_FROM_PIPELINE",
+        note: `Khởi tạo tự động từ Đường ống ${project.project_code} (${project.customer_name})`,
+        at: new Date().toISOString(),
+      };
+
+      const { data: createdOrder, error: orderErr } = await supabase
+        .from("production_orders")
+        .insert({
+          order_code: normCode,
+          project_name: project.project_name,
+          contract_code: project.project_code,
+          payment_status: project.deposit_confirmed ? "DEPOSIT_PAID" : "UNPAID",
+          pet_code: normPet,
+          thickness_mm: quickThickness,
+          planned_sheets: quickSheets,
+          due_date: quickDueDate || null,
+          cad_link: quickCadLink.trim() || null,
+          notes: `Từ Pipeline ${project.project_code} • ${project.item_summary || ""}`.trim(),
+          status: "PENDING_ACCOUNTANT",
+          created_by: currentProfile.id,
+          audit_logs: [initialLog],
+        })
+        .select("*")
+        .single();
+
+      if (orderErr) throw orderErr;
+
+      if (createdOrder) {
+        upsertOrderLocal(createdOrder as ProductionOrder);
+      }
+
+      const existingCodes = (linkedCodesInput || project.linked_order_codes || "")
+        .split(/[\s,;]+/)
+        .map((c) => c.trim().toUpperCase())
+        .filter(Boolean);
+      const mergedCodes = Array.from(new Set([...existingCodes, normCode])).join(
+        ", "
+      );
+      setLinkedCodesInput(mergedCodes);
+
+      await updateProjectRow(
+        { linked_order_codes: mergedCodes },
+        `Tạo & liên kết Lệnh SX ${normCode} (${normPet} ${quickThickness}mm × ${quickSheets} tấm)`,
+        `Đã tự đẩy sang Kế toán duyệt xuất kho`,
+        "DESIGN_PRODUCTION",
+        ["ACCOUNTANT"],
+        `📋 Lệnh SX mới từ Pipeline: ${normCode}`,
+        `${project.project_name} (${project.project_code}) — ${normPet} ${quickThickness}mm × ${quickSheets} tấm. Kế toán kiểm tra & duyệt xuất kho!`
+      );
+
+      setShowQuickOrderForm(false);
+      const nextIdx = existingCodes.length + 2;
+      const base = project.project_code.replace(/^DH-/i, "");
+      setQuickOrderCode(`LSX-${base}-${nextIdx}`);
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Chưa tạo được Lệnh SX",
+        description:
+          err instanceof Error
+            ? err.message
+            : "Kiểm tra lại xem mã Lệnh SX có bị trùng không.",
+      });
+    } finally {
+      setCreatingOrder(false);
+    }
+  };
+
   const depositMemo = `CVN ${project.project_code} COC`;
   const finalMemo = `CVN ${project.project_code} QUYET TOAN`;
 
@@ -291,14 +437,25 @@ export function PipelineDetailModal({
               {formatDateVN(project.target_delivery_date)}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:bg-slate-200"
-            aria-label="Đóng"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleCopyCustomerTrackLink()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1.5 text-[11px] font-extrabold text-indigo-800 transition-colors"
+              title="Copy link theo dõi tiến độ & VietQR gửi Zalo khách hàng"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Link Khách</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-xl text-slate-400 hover:bg-slate-200"
+              aria-label="Đóng"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* 8-Gate Visual Stepper */}
@@ -774,10 +931,147 @@ export function PipelineDetailModal({
           {/* GATE 4: DESIGN & PRODUCTION -> SHIPPED TO SITE */}
           {!isReadOnly && project.current_gate === "DESIGN_PRODUCTION" && (
             <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/50 p-4 space-y-3.5">
-              <div className="text-sm font-extrabold text-amber-950 flex items-center gap-1.5">
-                <Factory className="h-4 w-4 text-amber-700" />
-                Cổng 4: Liên kết Lệnh SX CNC & Xuất xưởng đi công trình
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-extrabold text-amber-950 flex items-center gap-1.5">
+                  <Factory className="h-4 w-4 text-amber-700" />
+                  Cổng 4: Liên kết Lệnh SX CNC & Xuất xưởng đi công trình
+                </div>
+                {canCreateOrder && (
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickOrderForm((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 px-3 py-1.5 text-xs font-extrabold text-white shadow-sm"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                    {showQuickOrderForm
+                      ? "Ẩn form tạo lệnh"
+                      : "⚡ Tạo Lệnh SX ngay từ đơn này"}
+                  </button>
+                )}
               </div>
+
+              {canCreateOrder && showQuickOrderForm && (
+                <form
+                  onSubmit={handleCreateOrderFromPipeline}
+                  className="rounded-xl border border-indigo-200 bg-white p-3.5 space-y-3 shadow-sm"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-extrabold text-indigo-950">
+                      Tạo nhanh Lệnh Sản Xuất (tự nối vào {project.project_code} & đẩy Kế toán duyệt kho)
+                    </div>
+                    {matchedQuickStock ? (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                          matchedQuickStock.stock_sheets >= quickSheets
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-rose-50 text-rose-700 border border-rose-200"
+                        }`}
+                      >
+                        Tồn kho: {matchedQuickStock.stock_sheets} tấm
+                        {matchedQuickStock.rack_location
+                          ? ` • ${matchedQuickStock.rack_location}`
+                          : ""}
+                      </span>
+                    ) : (
+                      <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                        Chưa thấy mã này trong tồn kho
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                        Mã Lệnh SX *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={quickOrderCode}
+                        onChange={(e) => setQuickOrderCode(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-mono uppercase font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                        Mã tấm PET *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        list="pipeline-pet-codes"
+                        value={quickPetCode}
+                        onChange={(e) => setQuickPetCode(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-mono uppercase font-bold"
+                      />
+                      <datalist id="pipeline-pet-codes">
+                        {Array.from(new Set(inventory.map((i) => i.pet_code))).map(
+                          (code) => (
+                            <option key={code} value={code} />
+                          )
+                        )}
+                      </datalist>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                        Độ dày (mm)
+                      </label>
+                      <select
+                        value={quickThickness}
+                        onChange={(e) => setQuickThickness(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-bold"
+                      >
+                        <option value={9}>9 mm</option>
+                        <option value={12}>12 mm</option>
+                        <option value={18}>18 mm</option>
+                        <option value={27}>27 mm</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                        Số tấm *
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        required
+                        value={quickSheets}
+                        onChange={(e) => setQuickSheets(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                        Hạn giao CNC
+                      </label>
+                      <input
+                        type="date"
+                        value={quickDueDate}
+                        onChange={(e) => setQuickDueDate(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-semibold"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="url"
+                      value={quickCadLink}
+                      onChange={(e) => setQuickCadLink(e.target.value)}
+                      placeholder="Link bản vẽ CAD / DXF (tùy chọn)..."
+                      className="flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={creatingOrder || busy}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 px-4 py-1.5 text-xs font-extrabold text-white disabled:opacity-50"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      {creatingOrder ? "Đang tạo lệnh..." : "Tạo & Đẩy sang Kế toán"}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
