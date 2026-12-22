@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownUp,
@@ -28,7 +28,11 @@ import { WarehouseFloorMap } from "@/components/inventory/WarehouseFloorMap";
 import { AiInvoiceStockInModal } from "@/components/inventory/AiInvoiceStockInModal";
 import { BulkExcelImportModal } from "@/components/inventory/BulkExcelImportModal";
 import { StocktakeAndQrTab } from "@/components/inventory/StocktakeAndQrTab";
-import { RACK_PICKER_OPTIONS } from "@/lib/inventory/warehouseMapData";
+import {
+  GENERATED_RACKS,
+  matchZoneIdFromLocation,
+  RACK_PICKER_OPTIONS,
+} from "@/lib/inventory/warehouseMapData";
 import { Modal } from "@/components/ui/Modal";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import {
@@ -46,6 +50,9 @@ export default function InventoryPage() {
 
   const canModify =
     currentProfile.role === "MANAGER" || currentProfile.role === "ACCOUNTANT";
+  const canSeeFinancialValue = ["GM", "MANAGER", "ACCOUNTANT"].includes(
+    currentProfile.role
+  );
   const canEditLocation =
     currentProfile.role === "MANAGER" ||
     currentProfile.role === "WAREHOUSE" ||
@@ -54,6 +61,34 @@ export default function InventoryPage() {
   const [activeTab, setActiveTab] = useState<
     "STOCK" | "MAP" | "STOCKTAKE" | "SUPPLIES" | "OFFCUTS" | "MAINTENANCE" | "LEDGER"
   >("STOCK");
+  const [stockFilter, setStockFilter] = useState<"ALL" | "LOW" | "UNMAPPED">("ALL");
+  const [unitCosts, setUnitCosts] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem("cvn_pet_unit_costs_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, number>;
+        if (parsed && typeof parsed === "object") setUnitCosts(parsed);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const updateUnitCost = (item: WarehouseInventory, val: number) => {
+    const key = `${item.pet_code.toUpperCase()}__${item.thickness_mm}`;
+    const safeVal = Math.max(0, Math.round(val));
+    setUnitCosts((prev) => {
+      const next = { ...prev, [key]: safeVal };
+      try {
+        window.localStorage.setItem("cvn_pet_unit_costs_v1", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
   const [locItem, setLocItem] = useState<WarehouseInventory | null>(null);
   const [locRack, setLocRack] = useState("");
   const [locBatch, setLocBatch] = useState("");
@@ -77,7 +112,7 @@ export default function InventoryPage() {
   );
 
   const wmsHealth = useMemo(() => {
-    const unitCostMap: Record<number, number> = {
+    const defaultCostMap: Record<number, number> = {
       9: 340_000,
       12: 460_000,
       18: 780_000,
@@ -87,13 +122,39 @@ export default function InventoryPage() {
     let totalValueVnd = 0;
     let mappedCount = 0;
     let lotTaggedCount = 0;
+    let customCostCount = 0;
+    const occupiedCells = new Set<string>();
+
     for (const item of inventory) {
       totalSheets += item.stock_sheets;
-      totalValueVnd +=
-        item.stock_sheets * (unitCostMap[item.thickness_mm] ?? 380_000);
-      if ((item.rack_location || "").trim()) mappedCount += 1;
+      const costKey = `${item.pet_code.toUpperCase()}__${item.thickness_mm}`;
+      const hasCustom = typeof unitCosts[costKey] === "number" && unitCosts[costKey] > 0;
+      if (hasCustom) customCostCount += 1;
+      const unitCost = hasCustom
+        ? unitCosts[costKey]
+        : (defaultCostMap[item.thickness_mm] ?? 380_000);
+      totalValueVnd += item.stock_sheets * unitCost;
+
+      if ((item.rack_location || "").trim()) {
+        mappedCount += 1;
+        const { zoneId, tier } = matchZoneIdFromLocation(item.rack_location);
+        if (zoneId && tier) occupiedCells.add(`${zoneId}:${tier}`);
+        else if (zoneId) occupiedCells.add(`${zoneId}:H1`);
+      }
       if ((item.batch_lot || "").trim()) lotTaggedCount += 1;
     }
+
+    const totalCadCells = GENERATED_RACKS.reduce((s, r) => s + r.cells.length, 0);
+    const emptyCadCells = Math.max(0, totalCadCells - occupiedCells.size);
+
+    const pendingOutOrders = orders.filter(
+      (o) => o.status === "PENDING_WAREHOUSE"
+    );
+    const pendingOutSheets = pendingOutOrders.reduce(
+      (s, o) => s + o.planned_sheets,
+      0
+    );
+
     const mappedPct =
       inventory.length > 0
         ? Math.round((mappedCount / inventory.length) * 100)
@@ -102,11 +163,29 @@ export default function InventoryPage() {
       totalSheets,
       totalAreaM2: Number((totalSheets * 2.9768).toFixed(1)),
       totalValueVnd,
+      customCostCount,
       mappedCount,
+      unmappedCount: Math.max(0, inventory.length - mappedCount),
       mappedPct,
       lotTaggedCount,
+      totalCadCells,
+      emptyCadCells,
+      pendingOutOrdersCount: pendingOutOrders.length,
+      pendingOutSheets,
     };
-  }, [inventory]);
+  }, [inventory, orders, unitCosts]);
+
+  const displayedInventory = useMemo(() => {
+    if (stockFilter === "LOW") {
+      return inventory.filter((i) => i.stock_sheets <= i.min_stock_sheets);
+    }
+    if (stockFilter === "UNMAPPED") {
+      return inventory.filter(
+        (i) => !(i.rack_location || "").trim() || !(i.batch_lot || "").trim()
+      );
+    }
+    return inventory;
+  }, [inventory, stockFilter]);
 
   const forecastMap = useMemo(() => {
     const items = computeInventoryForecast(orders, inventory);
@@ -357,9 +436,20 @@ export default function InventoryPage() {
         )}
       </div>
 
-      {/* Digital WMS Control Tower KPIs */}
+      {/* Digital WMS Control Tower KPIs (Role-Aware + Click-to-Filter) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("STOCK");
+            setStockFilter("ALL");
+          }}
+          className={`text-left rounded-2xl border bg-white p-3.5 shadow-sm transition-all ${
+            activeTab === "STOCK" && stockFilter === "ALL"
+              ? "border-slate-900 ring-1 ring-slate-900"
+              : "border-slate-200 hover:border-slate-300"
+          }`}
+        >
           <div className="text-[11px] font-bold text-slate-500">
             Tổng tồn nguyên tấm PET
           </div>
@@ -369,38 +459,81 @@ export default function InventoryPage() {
           <div className="text-[11px] font-semibold text-slate-500">
             ≈ {wmsHealth.totalAreaM2} m² ({inventory.length} mã)
           </div>
-        </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
-          <div className="text-[11px] font-bold text-slate-500">
-            Giá trị tồn kho ước tính
+        </button>
+
+        {canSeeFinancialValue ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+            <div className="text-[11px] font-bold text-slate-500">
+              Giá trị tồn kho {wmsHealth.customCostCount > 0 ? "(Đơn giá thật)" : "(Ước tính)"}
+            </div>
+            <div className="text-xl font-black text-indigo-700 mt-0.5 tabular-nums">
+              {formatVnd(wmsHealth.totalValueVnd)}
+            </div>
+            <div className="text-[11px] font-semibold text-slate-500">
+              {wmsHealth.customCostCount > 0
+                ? `Đã cài giá thật ${wmsHealth.customCostCount}/${inventory.length} mã`
+                : "Sửa đơn giá nhập ngay ở bảng dưới"}
+            </div>
           </div>
-          <div className="text-xl font-black text-indigo-700 mt-0.5 tabular-nums">
-            {formatVnd(wmsHealth.totalValueVnd)}
-          </div>
-          <div className="text-[11px] font-semibold text-slate-500">
-            Khổ chuẩn 1220×2440mm
-          </div>
-        </div>
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3.5 shadow-sm">
+        ) : (
+          <button
+            type="button"
+            onClick={() => setActiveTab("MAP")}
+            className="text-left rounded-2xl border border-amber-200 bg-amber-50/60 p-3.5 shadow-sm hover:border-amber-400 transition-all"
+          >
+            <div className="text-[11px] font-bold text-amber-800">
+              Đang chờ Kho xuất cắt
+            </div>
+            <div className="text-xl font-black text-amber-900 mt-0.5 tabular-nums">
+              {wmsHealth.pendingOutSheets} tấm ({wmsHealth.pendingOutOrdersCount} lệnh)
+            </div>
+            <div className="text-[11px] font-semibold text-amber-700">
+              Ô kệ CAD còn trống: {wmsHealth.emptyCadCells}/{wmsHealth.totalCadCells} ô
+            </div>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("STOCK");
+            setStockFilter((f) => (f === "UNMAPPED" ? "ALL" : "UNMAPPED"));
+          }}
+          className={`text-left rounded-2xl border p-3.5 shadow-sm transition-all ${
+            activeTab === "STOCK" && stockFilter === "UNMAPPED"
+              ? "border-emerald-700 ring-1 ring-emerald-700 bg-emerald-50"
+              : "border-emerald-200 bg-emerald-50/50 hover:border-emerald-400"
+          }`}
+        >
           <div className="text-[11px] font-bold text-emerald-800">
-            Tỷ lệ số hóa Kệ CAD & Lô
+            Số hóa Kệ CAD & Lô (Bấm lọc chưa gắn)
           </div>
           <div className="text-xl font-black text-emerald-900 mt-0.5 tabular-nums">
             {wmsHealth.mappedPct}% ({wmsHealth.mappedCount}/{inventory.length})
           </div>
           <div className="text-[11px] font-semibold text-emerald-700">
-            Đã gắn mã lô: {wmsHealth.lotTaggedCount} mã
+            {wmsHealth.unmappedCount > 0
+              ? `Còn ${wmsHealth.unmappedCount} mã chưa gắn kệ`
+              : `✓ Đủ 100% kệ • ${wmsHealth.emptyCadCells} ô trống`}
           </div>
-        </div>
-        <div
-          className={`rounded-2xl border p-3.5 shadow-sm ${
-            lowStockCount > 0
-              ? "border-rose-200 bg-rose-50/60"
-              : "border-slate-200 bg-white"
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("STOCK");
+            setStockFilter((f) => (f === "LOW" ? "ALL" : "LOW"));
+          }}
+          className={`text-left rounded-2xl border p-3.5 shadow-sm transition-all ${
+            activeTab === "STOCK" && stockFilter === "LOW"
+              ? "border-rose-600 ring-1 ring-rose-600 bg-rose-50"
+              : lowStockCount > 0
+              ? "border-rose-200 bg-rose-50/60 hover:border-rose-400"
+              : "border-slate-200 bg-white hover:border-slate-300"
           }`}
         >
           <div className="text-[11px] font-bold text-slate-600">
-            Cảnh báo tồn thấp
+            Cảnh báo tồn thấp (Bấm lọc)
           </div>
           <div
             className={`text-xl font-black mt-0.5 tabular-nums ${
@@ -410,9 +543,9 @@ export default function InventoryPage() {
             {lowStockCount} mã PET
           </div>
           <div className="text-[11px] font-semibold text-slate-500">
-            {lowStockCount > 0 ? "Cần đặt nhập thêm ngay" : "Tất cả đều an toàn"}
+            {lowStockCount > 0 ? "Bấm để xem các mã cần nhập" : "Tất cả đều an toàn"}
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Tabs */}
@@ -534,6 +667,9 @@ export default function InventoryPage() {
                 <th className="px-4 py-3">Tên màu / Mô tả</th>
                 <th className="px-4 py-3">Độ dày</th>
                 <th className="px-4 py-3 text-right">Tồn hiện tại</th>
+                {canSeeFinancialValue && (
+                  <th className="px-4 py-3 text-right">Đơn giá nhập (đ/tấm)</th>
+                )}
                 <th className="px-4 py-3 text-right">Mức tối thiểu</th>
                 <th className="px-4 py-3 text-right">Còn đủ cắt</th>
                 <th className="px-4 py-3 text-right">Gợi ý nhập AI</th>
@@ -544,53 +680,12 @@ export default function InventoryPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {inventory.map((item) => {
+              {displayedInventory.map((item) => {
                 const isLow = item.stock_sheets <= item.min_stock_sheets;
                 const fc = forecastMap[item.id];
-                const handleExportStocktakeCsv = () => {
-    if (inventory.length === 0) {
-      showToast({ type: "warning", title: "Chưa có dữ liệu tồn kho để xuất." });
-      return;
-    }
-    const headers = [
-      "Mã PET",
-      "Tên màu",
-      "Độ dày (mm)",
-      "Tồn kho (tấm)",
-      "Quy đổi (m2)",
-      "Mức tối thiểu",
-      "Vị trí kệ CAD",
-      "Mã Lô",
-    ];
-    const rows = inventory.map((i) => [
-      i.pet_code,
-      i.color_name || "",
-      String(i.thickness_mm),
-      String(i.stock_sheets),
-      (i.stock_sheets * 2.9768).toFixed(2),
-      String(i.min_stock_sheets),
-      i.rack_location || "",
-      i.batch_lot || "",
-    ]);
-    const csv =
-      "\uFEFF" +
-      [headers, ...rows]
-        .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
-        .join("\r\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `CVN_KiemKe_TonKho_PET_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast({
-      type: "success",
-      title: `Đã xuất file Excel kiểm kê (${inventory.length} mã PET)`,
-    });
-  };
-
-  return (
+                const costKey = `${item.pet_code.toUpperCase()}__${item.thickness_mm}`;
+                const customUnitCost = unitCosts[costKey];
+                return (
                   <tr
                     key={item.id}
                     className={isLow ? "bg-rose-50/50" : "hover:bg-slate-50"}
@@ -624,6 +719,45 @@ export default function InventoryPage() {
                     <td className="px-4 py-3 text-right text-base font-extrabold text-slate-900">
                       {item.stock_sheets} tấm
                     </td>
+                    {canSeeFinancialValue && (
+                      <td className="px-4 py-3 text-right">
+                        {canModify ? (
+                          <input
+                            type="number"
+                            min={0}
+                            step={10000}
+                            value={customUnitCost ?? ""}
+                            placeholder={
+                              item.thickness_mm === 9
+                                ? "340000"
+                                : item.thickness_mm === 12
+                                ? "460000"
+                                : item.thickness_mm === 18
+                                ? "780000"
+                                : "1150000"
+                            }
+                            onChange={(e) =>
+                              updateUnitCost(item, Number(e.target.value) || 0)
+                            }
+                            className="w-28 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-right text-xs font-bold tabular-nums focus:bg-white focus:border-slate-900 focus:outline-none"
+                            title="Nhập đơn giá nhập thật (VNĐ/tấm) để tính đúng giá trị tồn kho"
+                          />
+                        ) : (
+                          <span className="text-xs font-bold text-slate-700 tabular-nums">
+                            {formatVnd(
+                              customUnitCost ||
+                                (item.thickness_mm === 9
+                                  ? 340000
+                                  : item.thickness_mm === 12
+                                  ? 460000
+                                  : item.thickness_mm === 18
+                                  ? 780000
+                                  : 1150000)
+                            )}
+                          </span>
+                        )}
+                      </td>
+                    )}
                     <td className="px-4 py-3 text-right text-slate-600">
                       {item.min_stock_sheets} tấm
                     </td>
