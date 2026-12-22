@@ -274,6 +274,17 @@ export function CncMobileView() {
             : null,
       });
 
+      // Tự động đồng bộ tiến độ CNC -> Đường ống 8 Cổng (báo xếp xe khi cắt xong 100%)
+      void fetch("/api/automation/order-completed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderCode: completingOrder.order_code,
+          contractCode: completingOrder.contract_code || "",
+          projectName: completingOrder.project_name,
+        }),
+      }).catch(() => {});
+
       showToast({
         type: "success",
         title: `Hoàn thành cắt CNC: ${completingOrder.order_code}`,

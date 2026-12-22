@@ -104,8 +104,10 @@ export function AiControlCenter() {
   const [chatInput, setChatInput] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
 
-  // Tab 4: Manual SLA Scan
+  // Tab 4: Manual SLA Scan & Morning Briefing
   const [scanningSla, setScanningSla] = useState(false);
+  const [runningBriefing, setRunningBriefing] = useState(false);
+  const [briefingPreview, setBriefingPreview] = useState<string>("");
 
   const bottlenecks = useMemo(() => computeStageBottlenecks(orders), [orders]);
   const slaBreaches = useMemo(() => detectSlaBreaches(orders), [orders]);
@@ -249,6 +251,55 @@ export function AiControlCenter() {
       ]);
     } finally {
       setChatLoading(false);
+    }
+  };
+
+  const handleTriggerMorningBriefing = async () => {
+    setRunningBriefing(true);
+    try {
+      const res = await fetch("/api/cron/sla-watchdog?mode=morning-briefing", {
+        method: "POST",
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        preview?: string;
+        telegramSent?: boolean;
+        pushSent?: number;
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || "Không tạo được bản tin giao ban sáng.");
+      }
+      setBriefingPreview(json.preview || "");
+      showToast({
+        type: "success",
+        title: "Đã tạo Bản tin Giao ban sáng!",
+        description: json.telegramSent
+          ? "Đã gửi Telegram & Push Notification cho Ban Giám Đốc."
+          : `Đã bắn ${json.pushSent ?? 0} thông báo Push (xem nội dung ngay bên dưới).`,
+      });
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Lỗi chạy Giao ban sáng",
+        description: err instanceof Error ? err.message : "Vui lòng thử lại.",
+      });
+    } finally {
+      setRunningBriefing(false);
+    }
+  };
+
+  const handleCopyWebhookUrl = async () => {
+    const url = `${window.location.origin}/api/webhooks/bank`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast({
+        type: "success",
+        title: "Đã copy URL Webhook MB Bank 24/7!",
+        description: "Dán vào SePay hoặc Casso kèm header Authorization: Apikey <BANK_WEBHOOK_SECRET>.",
+      });
+    } catch {
+      showToast({ type: "info", title: "Webhook URL", description: url });
     }
   };
 
@@ -925,6 +976,85 @@ export function AiControlCenter() {
       {/* TAB 4: SLA WATCHDOG & INVENTORY FORECAST */}
       {tab === "SLA_FORECAST" && (
         <div className="space-y-5">
+          {/* CVN OS v9 — Autonomous 24/7 Automation Hub */}
+          <div className="rounded-2xl border-2 border-indigo-200 bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 text-white p-5 space-y-4 shadow-md">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 border border-amber-400/40 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-300">
+                  <Zap className="h-3.5 w-3.5" />
+                  CVN OS v9 • Trung Tâm Tự Động Hóa 24/7 (Zero-Touch)
+                </div>
+                <h2 className="text-base sm:text-lg font-black mt-1">
+                  4 Luồng Tự Động Chạy Ngầm Không Cần Con Người Bấm Tay
+                </h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyWebhookUrl()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 px-3 py-2 text-xs font-extrabold text-white"
+                >
+                  <Copy className="h-3.5 w-3.5 text-amber-400" />
+                  Copy URL Webhook MB Bank
+                </button>
+                {currentProfile.role === "MANAGER" && (
+                  <button
+                    type="button"
+                    disabled={runningBriefing}
+                    onClick={() => void handleTriggerMorningBriefing()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 px-3.5 py-2 text-xs font-black disabled:opacity-60"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {runningBriefing
+                      ? "Đang tổng hợp..."
+                      : "☀️ Chạy thử Giao ban sáng ngay"}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+              <div className="rounded-xl bg-white/10 border border-white/10 p-3 space-y-1">
+                <div className="font-black text-emerald-300">
+                  1. Webhook MB Bank 24/7
+                </div>
+                <div className="text-slate-300 text-[11px]">
+                  Khách quét VietQR → SePay/Casso gọi <code>/api/webhooks/bank</code> → tự khớp đơn, tự mở khóa Cổng 4 SX hoặc chốt Cổng 8 Thu đủ 100%!
+                </div>
+              </div>
+              <div className="rounded-xl bg-white/10 border border-white/10 p-3 space-y-1">
+                <div className="font-black text-amber-300">
+                  2. Giao ban sáng 07:30 (T2–T7)
+                </div>
+                <div className="text-slate-300 text-[11px]">
+                  Tự gửi 5 dòng vàng (Tải giờ máy CNC, Thiếu tấm ATP, Công nợ cần đòi, Đơn gấp, Máy quá hạn) qua Telegram & Push.
+                </div>
+              </div>
+              <div className="rounded-xl bg-white/10 border border-white/10 p-3 space-y-1">
+                <div className="font-black text-sky-300">
+                  3. Tự đồng bộ CNC → Xếp xe
+                </div>
+                <div className="text-slate-300 text-[11px]">
+                  Thợ CNC báo cắt xong 100% lệnh của dự án → tự ghi nhật ký 8 Cổng & bắn chuông báo Quản lý/Kho/Giám sát điều xe giao hàng!
+                </div>
+              </div>
+              <div className="rounded-xl bg-white/10 border border-white/10 p-3 space-y-1">
+                <div className="font-black text-rose-300">
+                  4. Radar SLA + Công nợ + Dụng cụ
+                </div>
+                <div className="text-slate-300 text-[11px]">
+                  Quét tự động lúc 11:00 hằng ngày & Báo cáo tuần 17:00 Thứ 6 — không bao giờ quên đòi nợ hay mất máy công cụ.
+                </div>
+              </div>
+            </div>
+
+            {briefingPreview && (
+              <pre className="rounded-xl bg-slate-950/90 border border-amber-400/30 p-3.5 text-xs text-amber-100 whitespace-pre-wrap font-sans leading-relaxed">
+                {briefingPreview}
+              </pre>
+            )}
+          </div>
+
           {/* SLA Watchdog */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

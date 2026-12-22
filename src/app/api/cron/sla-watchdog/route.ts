@@ -9,9 +9,14 @@ import {
   detectSlaBreaches,
 } from "@/lib/ai/factoryAnalytics";
 import { callGemini, isGeminiConfigured } from "@/lib/ai/gemini";
+import {
+  computeMaterialAtp,
+  computeSmartCncBatches,
+} from "@/lib/ai/smartFactoryBrain";
 import { detectPipelineBottlenecks } from "@/lib/pipeline/pipelineEngine";
 import { sendPushToRoles } from "@/lib/push/serverPush";
 import {
+  formatVnd,
   getTodayDateVN,
   type ProductionOrder,
   type Profile,
@@ -80,6 +85,97 @@ async function runAutomation(
 ) {
   const profileMap: Record<string, Profile> = {};
   for (const p of profiles) profileMap[p.id] = p;
+
+  if (mode === "morning-briefing") {
+    const todayVN = getTodayDateVN();
+    const cncPlan = computeSmartCncBatches(orders, inventory);
+    const atpShortages = computeMaterialAtp(orders, inventory, []).filter(
+      (r) => r.severity === "SHORTAGE"
+    );
+    const dueTodayOrOverdue = orders.filter(
+      (o) =>
+        o.status !== "COMPLETED" &&
+        o.status !== "REJECTED" &&
+        o.due_date &&
+        o.due_date <= todayVN
+    );
+    const unpaidAccepted = pipelines.filter(
+      (p) =>
+        (p.current_gate === "INSTALLED_ACCEPTED" ||
+          p.current_gate === "AR_COLLECTION") &&
+        Number(p.contract_value_after_vat || 0) > Number(p.paid_amount_vnd || 0)
+    );
+    const totalArVnd = unpaidAccepted.reduce(
+      (s, p) =>
+        s +
+        Math.max(
+          0,
+          Number(p.contract_value_after_vat || 0) - Number(p.paid_amount_vnd || 0)
+        ),
+      0
+    );
+    const waitingDeposit = pipelines.filter(
+      (p) => p.current_gate === "DEPOSIT_LOCK" && !p.deposit_confirmed
+    );
+
+    const lines: string[] = [
+      `☀️ GIAO BAN SÁNG CVN ACOUSTICS (${todayVN})`,
+      `1) ⚙️ Tải máy Amor CNC: ${cncPlan.totalSheets} tấm (${cncPlan.batches.length} ca gộp) ≈ ${(cncPlan.totalMinutes / 60).toFixed(1)}h${cncPlan.estimatedShiftDays > 1.1 ? " ⚠ QUÁ TẢI >1 CA" : ""}`,
+      `2) 📦 Thiếu tấm ATP: ${
+        atpShortages.length > 0
+          ? atpShortages
+              .slice(0, 4)
+              .map((r) => `${r.petCode} ${r.thicknessMm}mm thiếu ${r.shortageSheets}t`)
+              .join("; ")
+          : "✓ Đủ tấm cho toàn bộ lệnh đang mở"
+      }`,
+      `3) 💰 Công nợ đã nghiệm thu cần đòi: ${formatVnd(totalArVnd)} (${unpaidAccepted.length} đơn) • Chờ cọc: ${waitingDeposit.length} đơn`,
+      `4) ⏱ Đơn đến hạn hôm nay / quá hạn: ${dueTodayOrOverdue.length} lệnh${
+        dueTodayOrOverdue.length > 0
+          ? ` (${dueTodayOrOverdue
+              .slice(0, 3)
+              .map((o) => o.order_code)
+              .join(", ")})`
+          : ""
+      }`,
+      `5) 🔧 Máy công cụ mượn quá hạn: ${overdueTools.length} máy`,
+    ];
+
+    const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "").trim();
+    if (appUrl) lines.push(`\n🔗 Mở CVN Flow: ${appUrl}`);
+
+    const briefingText = lines.join("\n");
+    const telegramSent = await sendTelegramPlain(briefingText);
+
+    let pushSent = 0;
+    try {
+      const pushRes = await sendPushToRoles({
+        roles: ["GM", "MANAGER", "ACCOUNTANT", "QS"],
+        title: `☀️ Giao ban sáng CVN: ${cncPlan.totalSheets}t CNC • Công nợ ${formatVnd(totalArVnd)}`,
+        body: `${atpShortages.length} mã thiếu ATP • ${dueTodayOrOverdue.length} đơn gấp • ${waitingDeposit.length} đơn chờ cọc`,
+        url: "/dashboard",
+        tag: `morning-briefing-${todayVN}`,
+      });
+      pushSent = pushRes.sent;
+    } catch {
+      // ignore push errors
+    }
+
+    return {
+      mode: "morning-briefing",
+      telegramSent,
+      pushSent,
+      preview: briefingText,
+      metrics: {
+        cncSheets: cncPlan.totalSheets,
+        cncHours: Number((cncPlan.totalMinutes / 60).toFixed(1)),
+        atpShortagesCount: atpShortages.length,
+        totalArVnd,
+        dueTodayOrOverdueCount: dueTodayOrOverdue.length,
+        overdueToolsCount: overdueTools.length,
+      },
+    };
+  }
 
   if (mode === "weekly-report") {
     const sevenDaysAgo = Date.now() - 7 * 24 * 3600000;
@@ -242,7 +338,11 @@ export async function GET(request: Request) {
     }
 
     const { searchParams } = new URL(request.url);
-    const mode = searchParams.get("mode") === "weekly-report" ? "weekly-report" : "sla-watchdog";
+    const rawMode = searchParams.get("mode");
+    const mode =
+      rawMode === "weekly-report" || rawMode === "morning-briefing"
+        ? rawMode
+        : "sla-watchdog";
 
     const todayVN = getTodayDateVN();
     const [ordersRes, invRes, profilesRes, pipelinesRes, toolsRes] =
@@ -303,7 +403,11 @@ export async function POST(request: Request) {
     if (!auth.ok) return auth.response;
 
     const { searchParams } = new URL(request.url);
-    const mode = searchParams.get("mode") === "weekly-report" ? "weekly-report" : "sla-watchdog";
+    const rawMode = searchParams.get("mode");
+    const mode =
+      rawMode === "weekly-report" || rawMode === "morning-briefing"
+        ? rawMode
+        : "sla-watchdog";
 
     const todayVN = getTodayDateVN();
     const [ordersRes, invRes, profilesRes, pipelinesRes, toolsRes] =
