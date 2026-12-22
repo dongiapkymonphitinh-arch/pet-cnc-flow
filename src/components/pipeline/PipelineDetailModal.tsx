@@ -473,29 +473,56 @@ export function PipelineDetailModal({
           </div>
         </div>
 
-        {/* 8-Gate Visual Stepper */}
-        <div className="px-5 py-3 border-b border-slate-200 bg-white overflow-x-auto shrink-0">
+        {/* 8-Gate Visual Stepper (Manager/QS/Accountant can click any gate to fast-jump for small/non-survey orders) */}
+        <div className="px-5 py-3 border-b border-slate-200 bg-white overflow-x-auto shrink-0 space-y-1.5">
           <div className="flex items-center gap-1.5 min-w-max">
             {PIPELINE_GATES.map((g) => {
               const done = g.step < currentMeta.step || project.current_gate === "CLOSED_PAID";
               const active = g.gate === project.current_gate && project.current_gate !== "CLOSED_PAID";
+              const canJump =
+                ["MANAGER", "QS", "ACCOUNTANT"].includes(currentProfile.role) &&
+                g.gate !== project.current_gate;
               return (
-                <div
+                <button
                   key={g.gate}
-                  className={`rounded-xl px-2.5 py-1.5 text-[11px] font-extrabold border ${
+                  type="button"
+                  disabled={!canJump || busy}
+                  onClick={() => {
+                    if (!canJump) return;
+                    void updateProjectRow(
+                      {},
+                      `Chuyển nhanh sang ${g.label} (bỏ qua bước không cần thiết)`,
+                      `Đơn nhanh / không cần đo đạc — chuyển bởi ${currentProfile.full_name}`,
+                      g.gate,
+                      [],
+                      "",
+                      ""
+                    );
+                  }}
+                  title={
+                    canJump
+                      ? `Bấm để nhảy nhanh sang ${g.label} (dùng cho đơn cắt lẻ / không cần đo)`
+                      : g.label
+                  }
+                  className={`rounded-xl px-2.5 py-1.5 text-[11px] font-extrabold border transition-all ${
                     done
                       ? "bg-emerald-50 border-emerald-200 text-emerald-800"
                       : active
                       ? "bg-slate-900 border-slate-900 text-white shadow-sm"
-                      : "bg-slate-50 border-slate-200 text-slate-400"
-                  }`}
+                      : "bg-slate-50 border-slate-200 text-slate-500"
+                  } ${canJump ? "cursor-pointer hover:border-slate-900 hover:text-slate-900" : "cursor-default"}`}
                 >
                   {done ? "✓ " : ""}
                   {g.shortLabel}
-                </div>
+                </button>
               );
             })}
           </div>
+          {["MANAGER", "QS", "ACCOUNTANT"].includes(currentProfile.role) && (
+            <div className="text-[10px] font-semibold text-slate-400">
+              Mẹo đơn nhỏ / cắt gia công: Quản lý có thể bấm trực tiếp vào bất kỳ Cổng nào ở trên để nhảy nhanh (bỏ qua bước đo đạc hoặc thi công nếu không cần).
+            </div>
+          )}
         </div>
 
         {/* Body */}

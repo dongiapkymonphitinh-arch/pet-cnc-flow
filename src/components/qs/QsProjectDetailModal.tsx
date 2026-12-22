@@ -8,6 +8,7 @@ import {
   Download,
   Factory,
   FileUp,
+  GitBranch,
   HardHat,
   Plus,
   Printer,
@@ -129,6 +130,7 @@ export function QsProjectDetailModal({
   );
   const [tab, setTab] = useState<DetailTab>("BOQ");
   const [printOpen, setPrintOpen] = useState(false);
+  const [pushingPipeline, setPushingPipeline] = useState(false);
 
   // Project fields
   const [quoteCode, setQuoteCode] = useState(
@@ -1010,6 +1012,122 @@ export function QsProjectDetailModal({
     project_id: activeProjectId || "draft",
     sort_order: idx,
   }));
+
+  const handlePushToPipeline = async () => {
+    setPushingPipeline(true);
+    try {
+      const savedId = await handleSaveProject(true);
+      if (!savedId) return;
+
+      const firstPetRow = rows.find((r) => r.pet_code.trim().length > 0);
+      const totalArea = Number(
+        rows.reduce((s, r) => s + Number(r.area_m2 || 0), 0).toFixed(2)
+      );
+      const revBefore = Math.round(financials.revenueBeforeVat || 0);
+      const revAfter = Math.round(financials.revenueAfterVat || 0);
+      const depReq = Math.round(revAfter * 0.5);
+      const nowIso = new Date().toISOString();
+
+      const { data: existing } = await supabase
+        .from("project_pipelines")
+        .select("id, project_code")
+        .eq("qs_project_id", savedId)
+        .maybeSingle();
+
+      if (existing?.id) {
+        const { error: updErr } = await supabase
+          .from("project_pipelines")
+          .update({
+            project_name: projectName.trim(),
+            customer_name: customerName.trim(),
+            customer_phone: customerPhone.trim(),
+            site_address: siteAddress.trim(),
+            estimated_area_m2: totalArea,
+            contract_value_before_vat: revBefore,
+            vat_pct: vatPct,
+            contract_value_after_vat: revAfter,
+            deposit_required_vnd: depReq,
+            updated_at: nowIso,
+          })
+          .eq("id", existing.id);
+        if (updErr) throw updErr;
+
+        showToast({
+          type: "success",
+          title: `Đã đồng bộ lại số liệu sang Điều phối 8 Cổng (${existing.project_code})!`,
+          description: "Mở mục Điều phối 8 Cổng để gửi VietQR cọc & theo dõi tiến độ.",
+        });
+        return;
+      }
+
+      const derivedCode = (
+        contractCode.trim() ||
+        quoteCode.trim().replace(/^BG-/i, "DH-")
+      )
+        .toUpperCase()
+        .replace(/\s+/g, "-");
+
+      const { error: insErr } = await supabase
+        .from("project_pipelines")
+        .insert({
+          project_code: derivedCode,
+          project_name: projectName.trim(),
+          customer_name: customerName.trim(),
+          customer_phone: customerPhone.trim(),
+          site_address: siteAddress.trim(),
+          sale_owner_name: currentProfile.full_name,
+          item_summary: rows
+            .slice(0, 3)
+            .map((r) => r.item_name)
+            .filter(Boolean)
+            .join(", "),
+          pet_code_hint: (firstPetRow?.pet_code || "").trim().toUpperCase(),
+          thickness_mm: firstPetRow?.thickness_mm || 9,
+          estimated_area_m2: totalArea,
+          target_delivery_date: expectedDelivery || null,
+          contract_value_before_vat: revBefore,
+          vat_pct: vatPct,
+          contract_value_after_vat: revAfter,
+          deposit_required_vnd: depReq,
+          paid_amount_vnd: 0,
+          deposit_confirmed: false,
+          current_gate: "DEPOSIT_LOCK",
+          qs_project_id: savedId,
+          timeline_logs: [
+            {
+              at: nowIso,
+              actor_name: currentProfile.full_name,
+              actor_role: currentProfile.role,
+              gate: "DEPOSIT_LOCK",
+              action: `Đẩy tự động từ Báo giá QS (${quoteCode}) → Chờ cọc VietQR`,
+              note: `Tổng HĐ sau VAT: ${formatVnd(revAfter)}`,
+            },
+          ],
+          notes: notes.trim(),
+          created_by: currentProfile.id,
+        });
+
+      if (insErr) throw insErr;
+
+      showToast({
+        type: "success",
+        title: `Đã đẩy sang Điều phối 8 Cổng (${derivedCode})!`,
+        description:
+          "Đơn đã vào thẳng Cổng 3 (Chờ Cọc VietQR) — không cần nhập lại tay!",
+      });
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Chưa đẩy được sang Điều phối 8 Cổng",
+        description:
+          err instanceof Error
+            ? err.message
+            : "Kiểm tra lại xem mã đơn có bị trùng không.",
+      });
+    } finally {
+      setPushingPipeline(false);
+    }
+  };
 
   return (
     <Modal
@@ -2155,6 +2273,20 @@ export function QsProjectDetailModal({
               <Download className="h-3.5 w-3.5" />
               CSV BOQ
             </button>
+            {canEditQs && (
+              <button
+                type="button"
+                disabled={pushingPipeline || saving}
+                onClick={() => void handlePushToPipeline()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-3.5 py-2 text-xs font-extrabold text-emerald-900 disabled:opacity-50"
+                title="Tự động bê toàn bộ dự toán QS sang Điều phối 8 Cổng (không nhập lại 2 lần)"
+              >
+                <GitBranch className="h-3.5 w-3.5 text-emerald-700" />
+                {pushingPipeline
+                  ? "Đang đẩy..."
+                  : "🚀 Đẩy sang Điều phối 8 Cổng"}
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
