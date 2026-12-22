@@ -7,6 +7,7 @@ import {
   Boxes,
   Camera,
   CheckCircle2,
+  ClipboardCheck,
   Download,
   FileSpreadsheet,
   History,
@@ -26,12 +27,14 @@ import { SuppliesToolsTab } from "@/components/inventory/SuppliesToolsTab";
 import { WarehouseFloorMap } from "@/components/inventory/WarehouseFloorMap";
 import { AiInvoiceStockInModal } from "@/components/inventory/AiInvoiceStockInModal";
 import { BulkExcelImportModal } from "@/components/inventory/BulkExcelImportModal";
+import { StocktakeAndQrTab } from "@/components/inventory/StocktakeAndQrTab";
 import { RACK_PICKER_OPTIONS } from "@/lib/inventory/warehouseMapData";
 import { Modal } from "@/components/ui/Modal";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import {
   TX_TYPE_LABELS,
   formatDateTimeVN,
+  formatVnd,
   type WarehouseInventory,
 } from "@/lib/types";
 
@@ -49,7 +52,7 @@ export default function InventoryPage() {
     currentProfile.role === "ACCOUNTANT";
 
   const [activeTab, setActiveTab] = useState<
-    "STOCK" | "MAP" | "SUPPLIES" | "OFFCUTS" | "MAINTENANCE" | "LEDGER"
+    "STOCK" | "MAP" | "STOCKTAKE" | "SUPPLIES" | "OFFCUTS" | "MAINTENANCE" | "LEDGER"
   >("STOCK");
   const [locItem, setLocItem] = useState<WarehouseInventory | null>(null);
   const [locRack, setLocRack] = useState("");
@@ -72,6 +75,38 @@ export default function InventoryPage() {
     () => inventory.filter((i) => i.stock_sheets <= i.min_stock_sheets).length,
     [inventory]
   );
+
+  const wmsHealth = useMemo(() => {
+    const unitCostMap: Record<number, number> = {
+      9: 340_000,
+      12: 460_000,
+      18: 780_000,
+      27: 1_150_000,
+    };
+    let totalSheets = 0;
+    let totalValueVnd = 0;
+    let mappedCount = 0;
+    let lotTaggedCount = 0;
+    for (const item of inventory) {
+      totalSheets += item.stock_sheets;
+      totalValueVnd +=
+        item.stock_sheets * (unitCostMap[item.thickness_mm] ?? 380_000);
+      if ((item.rack_location || "").trim()) mappedCount += 1;
+      if ((item.batch_lot || "").trim()) lotTaggedCount += 1;
+    }
+    const mappedPct =
+      inventory.length > 0
+        ? Math.round((mappedCount / inventory.length) * 100)
+        : 0;
+    return {
+      totalSheets,
+      totalAreaM2: Number((totalSheets * 2.9768).toFixed(1)),
+      totalValueVnd,
+      mappedCount,
+      mappedPct,
+      lotTaggedCount,
+    };
+  }, [inventory]);
 
   const forecastMap = useMemo(() => {
     const items = computeInventoryForecast(orders, inventory);
@@ -322,6 +357,64 @@ export default function InventoryPage() {
         )}
       </div>
 
+      {/* Digital WMS Control Tower KPIs */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="text-[11px] font-bold text-slate-500">
+            Tổng tồn nguyên tấm PET
+          </div>
+          <div className="text-xl font-black text-slate-900 mt-0.5 tabular-nums">
+            {wmsHealth.totalSheets} tấm
+          </div>
+          <div className="text-[11px] font-semibold text-slate-500">
+            ≈ {wmsHealth.totalAreaM2} m² ({inventory.length} mã)
+          </div>
+        </div>
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
+          <div className="text-[11px] font-bold text-slate-500">
+            Giá trị tồn kho ước tính
+          </div>
+          <div className="text-xl font-black text-indigo-700 mt-0.5 tabular-nums">
+            {formatVnd(wmsHealth.totalValueVnd)}
+          </div>
+          <div className="text-[11px] font-semibold text-slate-500">
+            Khổ chuẩn 1220×2440mm
+          </div>
+        </div>
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3.5 shadow-sm">
+          <div className="text-[11px] font-bold text-emerald-800">
+            Tỷ lệ số hóa Kệ CAD & Lô
+          </div>
+          <div className="text-xl font-black text-emerald-900 mt-0.5 tabular-nums">
+            {wmsHealth.mappedPct}% ({wmsHealth.mappedCount}/{inventory.length})
+          </div>
+          <div className="text-[11px] font-semibold text-emerald-700">
+            Đã gắn mã lô: {wmsHealth.lotTaggedCount} mã
+          </div>
+        </div>
+        <div
+          className={`rounded-2xl border p-3.5 shadow-sm ${
+            lowStockCount > 0
+              ? "border-rose-200 bg-rose-50/60"
+              : "border-slate-200 bg-white"
+          }`}
+        >
+          <div className="text-[11px] font-bold text-slate-600">
+            Cảnh báo tồn thấp
+          </div>
+          <div
+            className={`text-xl font-black mt-0.5 tabular-nums ${
+              lowStockCount > 0 ? "text-rose-700" : "text-emerald-700"
+            }`}
+          >
+            {lowStockCount} mã PET
+          </div>
+          <div className="text-[11px] font-semibold text-slate-500">
+            {lowStockCount > 0 ? "Cần đặt nhập thêm ngay" : "Tất cả đều an toàn"}
+          </div>
+        </div>
+      </div>
+
       {/* Tabs */}
       <div className="flex items-center gap-2 border-b border-slate-200 pb-2 overflow-x-auto whitespace-nowrap">
         <button
@@ -353,6 +446,19 @@ export default function InventoryPage() {
         >
           <MapPin className="h-4 w-4" />
           Sơ đồ Kho 2D (19/11)
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("STOCKTAKE")}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors ${
+            activeTab === "STOCKTAKE"
+              ? "bg-slate-900 text-white shadow-sm"
+              : "bg-amber-50/80 text-amber-900 hover:bg-amber-100/80"
+          }`}
+        >
+          <ClipboardCheck className="h-4 w-4" />
+          Kiểm kê & Tem QR
         </button>
 
         <button
@@ -410,6 +516,8 @@ export default function InventoryPage() {
 
       {activeTab === "MAP" ? (
         <WarehouseFloorMap />
+      ) : activeTab === "STOCKTAKE" ? (
+        <StocktakeAndQrTab />
       ) : activeTab === "SUPPLIES" ? (
         <SuppliesToolsTab />
       ) : activeTab === "OFFCUTS" ? (

@@ -3,17 +3,24 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
+  MapPin,
   Package,
   Plus,
+  Printer,
+  QrCode,
   RefreshCw,
+  Ruler,
   Scissors,
   Search,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useToast } from "@/components/providers/ToastProvider";
 import { normalizeCvnPetCode } from "@/lib/ai/cvnKnowledgeBase";
+import { generateQrMatrix } from "@/lib/qr/qrSvg";
+import { RackSpotlightModal } from "@/components/inventory/RackSpotlightModal";
 import { Modal } from "@/components/ui/Modal";
 import { formatDateVN, type OffcutStatus, type WarehouseOffcut } from "@/lib/types";
 
@@ -32,6 +39,18 @@ export function OffcutInventoryTab() {
   const [schemaMissing, setSchemaMissing] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | OffcutStatus>("AVAILABLE");
+
+  // Smart Fit Finder (tìm mảnh hàng lẻ vừa kích thước cần cắt, kể cả xoay 90°)
+  const [needW, setNeedW] = useState<string>("");
+  const [needH, setNeedH] = useState<string>("");
+
+  // Split / Partial Use modal + QR Print modal + CAD Spotlight
+  const [splitTarget, setSplitTarget] = useState<WarehouseOffcut | null>(null);
+  const [remW, setRemW] = useState<number>(400);
+  const [remH, setRemH] = useState<number>(1000);
+  const [splitting, setSplitting] = useState(false);
+  const [qrItem, setQrItem] = useState<WarehouseOffcut | null>(null);
+  const [spotlightItem, setSpotlightItem] = useState<WarehouseOffcut | null>(null);
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -81,8 +100,18 @@ export function OffcutInventoryTab() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return offcuts.filter((o) => {
+    const nw = Number(needW) || 0;
+    const nh = Number(needH) || 0;
+    const hasNeed = nw > 0 && nh > 0;
+
+    const list = offcuts.filter((o) => {
       if (statusFilter !== "ALL" && o.status !== statusFilter) return false;
+      if (hasNeed) {
+        if (o.status !== "AVAILABLE") return false;
+        const fitsNormal = o.width_mm >= nw && o.height_mm >= nh;
+        const fitsRotated = o.width_mm >= nh && o.height_mm >= nw;
+        if (!fitsNormal && !fitsRotated) return false;
+      }
       if (!q) return true;
       return (
         o.pet_code.toLowerCase().includes(q) ||
@@ -91,7 +120,15 @@ export function OffcutInventoryTab() {
         o.location_note.toLowerCase().includes(q)
       );
     });
-  }, [offcuts, search, statusFilter]);
+
+    if (hasNeed) {
+      // Sắp xếp theo mảnh vừa khít nhất (diện tích dư ít nhất!)
+      return [...list].sort(
+        (a, b) => a.width_mm * a.height_mm - b.width_mm * b.height_mm
+      );
+    }
+    return list;
+  }, [offcuts, search, statusFilter, needW, needH]);
 
   const totalAvailablePieces = useMemo(
     () =>
@@ -188,6 +225,69 @@ export function OffcutInventoryTab() {
     }
   };
 
+  const handleSplitPartialUse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!splitTarget) return;
+    setSplitting(true);
+    try {
+      // 1. Giảm 1 mảnh hoặc đánh dấu USED nếu chỉ còn 1 mảnh
+      if (splitTarget.quantity > 1) {
+        const { error: updErr } = await supabase
+          .from("warehouse_offcuts")
+          .update({
+            quantity: splitTarget.quantity - 1,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", splitTarget.id);
+        if (updErr) throw updErr;
+      } else {
+        const { error: updErr } = await supabase
+          .from("warehouse_offcuts")
+          .update({
+            status: "USED",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", splitTarget.id);
+        if (updErr) throw updErr;
+      }
+
+      // 2. Nếu phần dư lại sau cắt >= 300x300mm -> tự tạo mảnh phôi dư mới!
+      const keepLeftover = remW >= 300 && remH >= 300;
+      if (keepLeftover) {
+        const { error: insErr } = await supabase.from("warehouse_offcuts").insert({
+          pet_code: splitTarget.pet_code,
+          color_name: splitTarget.color_name,
+          thickness_mm: splitTarget.thickness_mm,
+          width_mm: Math.round(remW),
+          height_mm: Math.round(remH),
+          quantity: 1,
+          source_order_code: splitTarget.source_order_code,
+          location_note: splitTarget.location_note,
+          status: "AVAILABLE",
+          created_by: currentProfile.id,
+        });
+        if (insErr) throw insErr;
+      }
+
+      showToast({
+        type: "success",
+        title: keepLeftover
+          ? `Đã cắt dùng 1 phần & tự lưu lại mảnh dư ${remW}×${remH}mm!`
+          : `Đã xuất dùng 1 mảnh ${splitTarget.pet_code}`,
+      });
+      setSplitTarget(null);
+      void loadOffcuts();
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Không tách được mảnh phôi dư",
+        description: err instanceof Error ? err.message : "Vui lòng thử lại.",
+      });
+    } finally {
+      setSplitting(false);
+    }
+  };
+
   const handleDelete = async (item: WarehouseOffcut) => {
     try {
       const { error } = await supabase
@@ -265,6 +365,53 @@ export function OffcutInventoryTab() {
               <Plus className="h-4 w-4" />
               Nhập Phôi Dư
             </button>
+          )}
+        </div>
+      </div>
+
+      {/* Smart Fit Finder (Chặn cắt tấm nguyên khi đã có hàng lẻ vừa khít!) */}
+      <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs font-extrabold text-indigo-950">
+          <Ruler className="h-4 w-4 text-indigo-600 shrink-0" />
+          <span>Tìm nhanh Hàng Lẻ vừa kích thước cần cắt (tự xét xoay 90°):</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="number"
+            min={0}
+            max={2440}
+            value={needW}
+            onChange={(e) => setNeedW(e.target.value)}
+            placeholder="Rộng cần (mm)"
+            className="w-32 rounded-xl border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold tabular-nums"
+          />
+          <span className="text-xs font-black text-indigo-400">×</span>
+          <input
+            type="number"
+            min={0}
+            max={2440}
+            value={needH}
+            onChange={(e) => setNeedH(e.target.value)}
+            placeholder="Dài cần (mm)"
+            className="w-32 rounded-xl border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold tabular-nums"
+          />
+          {(needW || needH) && (
+            <button
+              type="button"
+              onClick={() => {
+                setNeedW("");
+                setNeedH("");
+              }}
+              className="rounded-xl border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100"
+            >
+              Xóa lọc KT
+            </button>
+          )}
+          {Number(needW) > 0 && Number(needH) > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2.5 py-1 text-[11px] font-extrabold">
+              <Sparkles className="h-3 w-3" />
+              Tìm thấy {filtered.length} mảnh vừa khít!
+            </span>
           )}
         </div>
       </div>
@@ -392,24 +539,48 @@ export function OffcutInventoryTab() {
                       Từ lệnh: <strong className="text-slate-700">{item.source_order_code}</strong>
                     </div>
                   )}
-                  <div>
-                    Vị trí: <strong className="text-slate-700">{item.location_note || "Kệ phôi dư"}</strong> •{" "}
-                    {formatDateVN(item.created_at)}
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setSpotlightItem(item)}
+                      className="inline-flex items-center gap-1 font-bold text-indigo-700 hover:underline"
+                      title="Xem sáng đèn vị trí Hàng Lẻ trên Sơ đồ CAD"
+                    >
+                      <MapPin className="h-3 w-3" />
+                      {item.location_note || "Khu Hàng Lẻ 1"}
+                    </button>
+                    <span>{formatDateVN(item.created_at)}</span>
                   </div>
                 </div>
 
-                {canManage && (
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                    {item.status !== "USED" ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleMarkStatus(item, "USED")}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        Đã xuất dùng
-                      </button>
-                    ) : (
+                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {canManage && item.status !== "USED" && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSplitTarget(item);
+                            setRemW(Math.max(300, Math.round(item.width_mm / 2)));
+                            setRemH(Math.max(300, Math.round(item.height_mm / 2)));
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2 py-1.5 text-[11px] font-extrabold text-amber-900 hover:bg-amber-100"
+                          title="Cắt lấy 1 phần và tự lưu lại mảnh dư mới"
+                        >
+                          <Scissors className="h-3 w-3" />
+                          Cắt 1 phần
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleMarkStatus(item, "USED")}
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                        >
+                          <CheckCircle2 className="h-3 w-3" />
+                          Dùng hết
+                        </button>
+                      </>
+                    )}
+                    {canManage && item.status === "USED" && (
                       <button
                         type="button"
                         onClick={() => void handleMarkStatus(item, "AVAILABLE")}
@@ -418,7 +589,17 @@ export function OffcutInventoryTab() {
                         Mở lại sẵn dùng
                       </button>
                     )}
+                  </div>
 
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setQrItem(item)}
+                      className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+                      title="In Tem QR dán lên mảnh hàng lẻ"
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                    </button>
                     {canDelete && (
                       <button
                         type="button"
@@ -430,7 +611,7 @@ export function OffcutInventoryTab() {
                       </button>
                     )}
                   </div>
-                )}
+                </div>
               </div>
             );
           })}
@@ -587,6 +768,157 @@ export function OffcutInventoryTab() {
           </form>
         </div>
       </Modal>
+
+      {/* Split / Partial Cut Offcut Modal */}
+      <Modal
+        open={Boolean(splitTarget)}
+        onClose={() => setSplitTarget(null)}
+        ariaLabel="Cắt dùng 1 phần mảnh hàng lẻ"
+      >
+        {splitTarget && (
+          <form
+            onSubmit={handleSplitPartialUse}
+            className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-slate-200 p-5 space-y-4 my-auto"
+          >
+            <div>
+              <h3 className="text-base font-extrabold text-slate-900">
+                Cắt dùng 1 phần — {splitTarget.pet_code} ({splitTarget.thickness_mm}mm)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Mảnh gốc: <strong>{splitTarget.width_mm} × {splitTarget.height_mm}mm</strong>. Nhập kích thước phần còn dư lại sau cắt (nếu ≥ 300×300mm hệ thống tự tạo mảnh phôi dư mới!).
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Rộng phần dư mới (mm)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={splitTarget.width_mm}
+                  value={remW}
+                  onChange={(e) => setRemW(Number(e.target.value))}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Dài phần dư mới (mm)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={splitTarget.height_mm}
+                  value={remH}
+                  onChange={(e) => setRemH(Number(e.target.value))}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold tabular-nums"
+                />
+              </div>
+            </div>
+            <div className="text-[11px] font-semibold text-slate-600 rounded-xl bg-slate-50 border border-slate-200 p-3">
+              {remW >= 300 && remH >= 300
+                ? `✓ Sẽ trừ 1 mảnh gốc và tự lưu lại mảnh dư mới ${remW}×${remH}mm vào ${splitTarget.location_note || "Kho Phôi Dư"}.`
+                : "Phần dư nhỏ hơn 300×300mm (phế liệu) — chỉ trừ mảnh gốc, không lưu mảnh mới."}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSplitTarget(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={splitting}
+                className="rounded-xl bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-extrabold text-white disabled:opacity-50"
+              >
+                {splitting ? "Đang cập nhật..." : "Xác nhận cắt & lưu dư"}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Print QR Label for Offcut */}
+      <Modal
+        open={Boolean(qrItem)}
+        onClose={() => setQrItem(null)}
+        ariaLabel="In Tem QR Mảnh Hàng Lẻ"
+      >
+        {qrItem && (() => {
+          const payload = `${qrItem.pet_code} ${qrItem.width_mm}x${qrItem.height_mm} ${qrItem.location_note || ""}`.trim();
+          const matrix = generateQrMatrix(payload);
+          const sz = matrix.length;
+          return (
+            <div className="w-full max-w-sm rounded-2xl bg-white shadow-2xl border border-slate-200 p-5 space-y-4 my-auto">
+              <div className="rounded-xl border-2 border-slate-900 p-4 flex items-center gap-3.5 bg-white">
+                <svg
+                  viewBox={`0 0 ${sz} ${sz}`}
+                  className="w-20 h-20 shrink-0"
+                  shapeRendering="crispEdges"
+                >
+                  <rect width={sz} height={sz} fill="#ffffff" />
+                  {matrix.map((row, r) =>
+                    row.map((cell, c) =>
+                      cell ? (
+                        <rect
+                          key={`${r}-${c}`}
+                          x={c}
+                          y={r}
+                          width={1}
+                          height={1}
+                          fill="#0f172a"
+                        />
+                      ) : null
+                    )
+                  )}
+                </svg>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-[10px] font-black uppercase text-amber-700">
+                    PHÔI DƯ / HÀNG LẺ CVN
+                  </div>
+                  <div className="text-base font-black text-slate-900">
+                    {qrItem.pet_code} • {qrItem.thickness_mm}mm
+                  </div>
+                  <div className="text-sm font-extrabold text-indigo-800 font-mono">
+                    {qrItem.width_mm} × {qrItem.height_mm} mm
+                  </div>
+                  <div className="text-[11px] font-bold text-slate-600">
+                    📍 {qrItem.location_note || "Hàng Lẻ 1"}
+                  </div>
+                </div>
+              </div>
+              <div className="no-print flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setQrItem(null)}
+                  className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-bold text-slate-700"
+                >
+                  Đóng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 text-white px-4 py-2 text-xs font-extrabold"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  In tem dán mảnh
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
+
+      <RackSpotlightModal
+        open={Boolean(spotlightItem)}
+        rackLocation={spotlightItem?.location_note || "HANG-LE-1"}
+        petCode={spotlightItem?.pet_code || "Hàng Lẻ"}
+        thicknessMm={spotlightItem?.thickness_mm || 9}
+        onClose={() => setSpotlightItem(null)}
+      />
     </div>
   );
 }

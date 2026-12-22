@@ -127,12 +127,33 @@ export function SuppliesToolsTab() {
   const { currentProfile } = useWorkspace();
   const { showToast } = useToast();
 
-  const canWrite = ["MANAGER", "WAREHOUSE", "CNC", "ACCOUNTANT", "QS"].includes(
-    currentProfile.role
-  );
+  const canWrite = [
+    "MANAGER",
+    "WAREHOUSE",
+    "CNC",
+    "ACCOUNTANT",
+    "QS",
+    "SITE_SUPERVISOR",
+  ].includes(currentProfile.role);
   const canDelete = currentProfile.role === "MANAGER";
 
   const [items, setItems] = useState<WorkshopSupplyTool[]>([]);
+  const [logs, setLogs] = useState<
+    Array<{
+      id: string;
+      item_code: string;
+      item_name: string;
+      action: string;
+      qty: number;
+      actor_name: string;
+      borrower_name: string | null;
+      project_name: string | null;
+      note: string;
+      created_at: string;
+    }>
+  >([]);
+  const [showLogs, setShowLogs] = useState(false);
+  const [batchQrOpen, setBatchQrOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [schemaMissing, setSchemaMissing] = useState(false);
 
@@ -179,11 +200,24 @@ export function SuppliesToolsTab() {
   const loadItems = useCallback(async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
-        .from("workshop_supplies_tools")
-        .select("*")
-        .order("item_type", { ascending: false })
-        .order("item_code", { ascending: true });
+      const [itemsRes, logsRes] = await Promise.all([
+        supabase
+          .from("workshop_supplies_tools")
+          .select("*")
+          .order("item_type", { ascending: false })
+          .order("item_code", { ascending: true }),
+        supabase
+          .from("tool_supply_logs")
+          .select(
+            "id, item_code, item_name, action, qty, actor_name, borrower_name, project_name, note, created_at"
+          )
+          .order("created_at", { ascending: false })
+          .limit(40),
+      ]);
+      const { data, error } = itemsRes;
+      if (!logsRes.error && logsRes.data) {
+        setLogs(logsRes.data as typeof logs);
+      }
 
       if (error) {
         if (
@@ -564,6 +598,28 @@ export function SuppliesToolsTab() {
 
           <button
             type="button"
+            onClick={() => setShowLogs((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold transition-colors ${
+              showLogs
+                ? "border-slate-900 bg-slate-900 text-white"
+                : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            Nhật ký ({logs.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setBatchQrOpen(true)}
+            disabled={items.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-3 py-2 text-xs font-extrabold text-indigo-800 disabled:opacity-50"
+          >
+            <QrCode className="h-3.5 w-3.5" />
+            In Tem QR ({items.length})
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowGate((v) => !v)}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-colors ${
               showGate
@@ -596,6 +652,90 @@ export function SuppliesToolsTab() {
           </button>
         </div>
       </div>
+
+      {/* Audit Log Panel: Who borrowed which tool & which project consumed supplies */}
+      {showLogs && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-extrabold text-slate-900">
+              Sổ Truy Vết Mượn/Trả Công Cụ & Xuất Vật Tư Phụ ({logs.length} giao dịch gần nhất)
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowLogs(false)}
+              className="text-xs font-bold text-slate-500 hover:text-slate-900"
+            >
+              Ẩn sổ
+            </button>
+          </div>
+          {logs.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 p-5 text-center text-xs text-slate-500">
+              Chưa có giao dịch mượn/trả công cụ hay xuất vật tư phụ nào.
+            </div>
+          ) : (
+            <div className="overflow-x-auto max-h-64 overflow-y-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 text-[11px] font-bold text-slate-500 border-b border-slate-200">
+                  <tr>
+                    <th className="px-3 py-2 text-left">Thời gian</th>
+                    <th className="px-2 py-2 text-left">Hành động</th>
+                    <th className="px-2 py-2 text-left">Công cụ / Vật tư</th>
+                    <th className="px-2 py-2 text-center">SL</th>
+                    <th className="px-2 py-2 text-left">Người mượn / Công trình</th>
+                    <th className="px-3 py-2 text-left">Người ghi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {logs.map((l) => (
+                    <tr key={l.id} className="hover:bg-slate-50/70">
+                      <td className="px-3 py-2 text-slate-500 whitespace-nowrap">
+                        {formatDateVN(l.created_at)}
+                      </td>
+                      <td className="px-2 py-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                            l.action === "BORROW"
+                              ? "bg-amber-100 text-amber-900"
+                              : l.action === "RETURN"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : l.action === "USE_CONSUMABLE"
+                              ? "bg-indigo-100 text-indigo-800"
+                              : "bg-slate-100 text-slate-700"
+                          }`}
+                        >
+                          {l.action === "BORROW"
+                            ? "Mượn máy"
+                            : l.action === "RETURN"
+                            ? "Đã trả"
+                            : l.action === "USE_CONSUMABLE"
+                            ? "Xuất CT"
+                            : l.action === "RESTOCK"
+                            ? "Nhập thêm"
+                            : l.action}
+                        </span>
+                      </td>
+                      <td className="px-2 py-2 font-bold text-slate-900">
+                        <span className="font-mono text-indigo-700 mr-1">
+                          {l.item_code}
+                        </span>
+                        {l.item_name}
+                      </td>
+                      <td className="px-2 py-2 text-center font-black tabular-nums">
+                        {l.qty}
+                      </td>
+                      <td className="px-2 py-2 text-slate-600">
+                        {l.borrower_name ? <strong>{l.borrower_name}</strong> : "—"}
+                        {l.project_name ? ` • CT: ${l.project_name}` : ""}
+                      </td>
+                      <td className="px-3 py-2 text-slate-500">{l.actor_name}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Anti-Waste Pre-Purchase Gate */}
       {showGate && (
@@ -1243,6 +1383,91 @@ export function SuppliesToolsTab() {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Batch Print QR Labels for ALL Tools & Consumables */}
+      <Modal
+        open={batchQrOpen}
+        onClose={() => setBatchQrOpen(false)}
+        ariaLabel="In hàng loạt Tem QR Máy Công Cụ & Vật Tư Phụ"
+      >
+        <div className="w-full max-w-4xl rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col max-h-[92vh]">
+          <div className="no-print flex items-center justify-between px-5 py-3.5 bg-slate-900 text-white shrink-0">
+            <div>
+              <div className="text-sm font-extrabold">
+                In bộ Tem QR dán lên toàn bộ Máy Công Cụ & Ngăn Kho Kín ({items.length} tem)
+              </div>
+              <div className="text-[11px] text-slate-300">
+                Dán lên thân máy khoan, máy laser, khay keo BOND — quét QR bằng app để mượn/trả trong 3 giây!
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 px-3.5 py-2 text-xs font-black"
+              >
+                <Printer className="h-4 w-4" />
+                In tất cả ({items.length} tem)
+              </button>
+              <button
+                type="button"
+                onClick={() => setBatchQrOpen(false)}
+                className="rounded-xl border border-slate-700 px-3 py-2 text-xs font-bold text-slate-200 hover:bg-slate-800"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+          <div className="p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 bg-slate-50">
+            {items.map((it) => {
+              const m = generateQrMatrix(it.item_code);
+              const sz = m.length;
+              return (
+                <div
+                  key={it.id}
+                  className="rounded-xl border-2 border-slate-900 bg-white p-3 flex items-center gap-3 break-inside-avoid"
+                >
+                  <svg
+                    viewBox={`0 0 ${sz} ${sz}`}
+                    className="w-16 h-16 shrink-0"
+                    shapeRendering="crispEdges"
+                  >
+                    <rect width={sz} height={sz} fill="#ffffff" />
+                    {m.map((row, r) =>
+                      row.map((cell, c) =>
+                        cell ? (
+                          <rect
+                            key={`${r}-${c}`}
+                            x={c}
+                            y={r}
+                            width={1}
+                            height={1}
+                            fill="#0f172a"
+                          />
+                        ) : null
+                      )
+                    )}
+                  </svg>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="text-[10px] font-black uppercase text-indigo-700">
+                      {it.item_type === "TOOL" ? "MÁY CÔNG CỤ CVN" : "VẬT TƯ PHỤ CVN"}
+                    </div>
+                    <div className="text-sm font-black font-mono text-slate-900">
+                      {it.item_code}
+                    </div>
+                    <div className="text-xs font-bold text-slate-800 line-clamp-2">
+                      {it.item_name}
+                    </div>
+                    <div className="text-[10px] font-bold text-slate-500">
+                      📍 {it.rack_location || "Kho kín CVN"}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </Modal>
     </div>
   );
